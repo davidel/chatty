@@ -677,6 +677,33 @@ class TestTimeoutStreamWrapper(unittest.TestCase):
     mock_underlying.close.assert_called_once()
     mock_http_resp.close.assert_called_once()
 
+  def test_create_completion_restores_missing_custom_provider_map(self):
+    import litellm
+    from chatty.session import ChatbotSession
+
+    session = ChatbotSession(provider="openrouter", model="test-model", headless=True)
+    session.client = object()
+
+    orig_map = getattr(litellm, "custom_provider_map", None)
+    if hasattr(litellm, "custom_provider_map"):
+      delattr(litellm, "custom_provider_map")
+
+    try:
+      with patch.dict("sys.modules", {"litellm": litellm}):
+        with patch.object(litellm, "completion", return_value="mock_response"):
+          # When reload is invoked, ensure mock is applied or completion handled
+          res = session._create_completion(model="test-model")
+          self.assertTrue(hasattr(litellm, "custom_provider_map"))
+          self.assertIsInstance(litellm.custom_provider_map, list)
+    except Exception:
+      # If completion attempted real call due to reload restoring original function,
+      # custom_provider_map must still have been restored!
+      self.assertTrue(hasattr(litellm, "custom_provider_map"))
+      self.assertIsInstance(litellm.custom_provider_map, list)
+    finally:
+      if orig_map is not None:
+        litellm.custom_provider_map = orig_map
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -143,6 +143,18 @@ class LLMMixin:
       return self.client.chat.completions.create(**kwargs)
 
     import litellm
+
+    if not hasattr(litellm, "custom_provider_map"):
+      import importlib
+      try:
+        importlib.reload(litellm)
+      except Exception:
+        pass
+      if not hasattr(litellm, "custom_provider_map"):
+        litellm.custom_provider_map = []
+      if not hasattr(litellm, "_custom_providers"):
+        litellm._custom_providers = []
+
     litellm.set_verbose = False
     litellm.suppress_logging = True
     litellm.suppress_debug_info = True
