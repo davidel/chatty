@@ -102,34 +102,65 @@ class LLMMixin:
     ratio = getattr(self, "token_to_char_ratio", 0.25)
     return int(len(text) * ratio)
 
+  def _calculate_tokens_for_message(self, msg: Dict[str, Any], include_overhead: bool = True) -> int:
+    """Calculates estimated token count for a single message dictionary."""
+    raw_content = msg.get("content")
+    image_tokens = 0
+    if isinstance(raw_content, list):
+      text_parts = []
+      for part in raw_content:
+        if isinstance(part, dict):
+          if part.get("type") == "text":
+            text_parts.append(part.get("text") or "")
+          elif part.get("type") == "image_url":
+            image_tokens += 1000
+        elif isinstance(part, str):
+          text_parts.append(part)
+      content = " ".join(text_parts)
+    else:
+      content = raw_content or ""
+    if msg.get("tool_calls"):
+      content += json.dumps(msg["tool_calls"])
+    if msg.get("tool_call_id"):
+      content += str(msg["tool_call_id"])
+    for field in ["reasoning", "reasoning_content", "reasoning_details", "thought_signature"]:
+      if msg.get(field):
+        content += str(msg[field])
+    overhead = (12 if msg.get("role") != "system" else 0) if include_overhead else 0
+    return self.count_tokens_estimate(content) + image_tokens + overhead
+
   def _calculate_tokens_for_messages(self, messages: List[Dict[str, Any]]) -> int:
-    total_tokens = 0
-    for msg in messages:
-      raw_content = msg.get("content")
-      image_tokens = 0
-      if isinstance(raw_content, list):
-        text_parts = []
-        for part in raw_content:
-          if isinstance(part, dict):
-            if part.get("type") == "text":
-              text_parts.append(part.get("text") or "")
-            elif part.get("type") == "image_url":
-              image_tokens += 1000
-          elif isinstance(part, str):
-            text_parts.append(part)
-        content = " ".join(text_parts)
-      else:
-        content = raw_content or ""
-      if msg.get("tool_calls"):
-        content += json.dumps(msg["tool_calls"])
-      if msg.get("tool_call_id"):
-        content += msg["tool_call_id"]
-      for field in ["reasoning", "reasoning_content", "reasoning_details", "thought_signature"]:
-        if msg.get(field):
-          content += str(msg[field])
-      overhead = 0 if msg.get("role") == "system" else 12
-      total_tokens += self.count_tokens_estimate(content) + image_tokens + overhead
-    return total_tokens
+    """Calculates total estimated tokens for a list of message dictionaries."""
+    return sum(self._calculate_tokens_for_message(msg, include_overhead=True) for msg in messages)
+
+  def _calculate_completion_tokens(
+    self,
+    content: Optional[str] = None,
+    tool_calls: Optional[List[Dict[str, Any]]] = None,
+    extra_fields: Optional[Dict[str, Any]] = None
+  ) -> int:
+    """Calculates estimated completion tokens for an LLM response turn."""
+    msg: Dict[str, Any] = {
+      "role": "assistant",
+      "content": content or "",
+      "tool_calls": tool_calls or []
+    }
+    if extra_fields:
+      msg.update(extra_fields)
+    return self._calculate_tokens_for_message(msg, include_overhead=False)
+
+  def supports_stream_options(self, model: str) -> bool:
+    """Returns True if the provider and model are believed to support stream_options."""
+    unsupported = getattr(self, "_unsupported_stream_options", None)
+    if unsupported is None:
+      return True
+    return (getattr(self, "provider", None), model) not in unsupported
+
+  def mark_stream_options_unsupported(self, model: str) -> None:
+    """Marks stream_options as unsupported for the current provider and model."""
+    if not hasattr(self, "_unsupported_stream_options"):
+      self._unsupported_stream_options = set()
+    self._unsupported_stream_options.add((getattr(self, "provider", None), model))
 
   def init_client(self):
     """Initializes or updates the OpenAI client based on active settings."""
@@ -508,9 +539,13 @@ class LLMMixin:
         content_accumulated = ""
 
     # Track tokens
-    p_tok = getattr(usage_metadata, "prompt_tokens", 0) if usage_metadata else self.count_tokens_estimate(str(messages))
+    p_tok = getattr(usage_metadata, "prompt_tokens", 0) if usage_metadata else self._calculate_tokens_for_messages(messages)
     c_tok = getattr(usage_metadata, "completion_tokens", 0) if usage_metadata else (
-      self.count_tokens_estimate(content_accumulated) + self.count_tokens_estimate(reasoning_accumulated)
+      self._calculate_completion_tokens(
+        content=content_accumulated,
+        tool_calls=tool_calls_accumulated,
+        extra_fields={"reasoning": reasoning_accumulated}
+      )
     )
     if model_id not in self.model_usage:
       self.model_usage[model_id] = {"prompt_tokens": 0, "completion_tokens": 0}
@@ -716,7 +751,7 @@ class LLMMixin:
             self.token_to_char_ratio = 0.8 * self.token_to_char_ratio + 0.2 * current_ratio
 
         if c_tok is None:
-          c_tok = self.count_tokens_estimate(content_accumulated)
+          c_tok = self._calculate_completion_tokens(content=content_accumulated)
 
         self.cumulative_prompt_tokens = getattr(self, "cumulative_prompt_tokens", 0) + p_tok
         self.cumulative_completion_tokens = getattr(self, "cumulative_completion_tokens", 0) + c_tok
@@ -1050,29 +1085,29 @@ class LLMMixin:
             actual_model, extra_body = self._resolve_model_and_provider(self.model)
 
             self._throttle_request()
-            # Try calling with stream_options={"include_usage": True}
-            try:
-              kwargs = {
-                "model": actual_model,
-                "messages": active_messages,
-                "tools": self.get_tools(),
-                "stream": True,
-                "stream_options": {"include_usage": True}
-              }
-              if extra_body:
-                kwargs["extra_body"] = extra_body
-              stream = self._create_completion(**kwargs)
-            except Exception as e:
-              if self._is_retryable_exception(e):
-                raise
-              logger.debug(f"Failed to call API with stream_options: {e}. Retrying without stream_options.")
-              self._throttle_request()
-              kwargs = {
-                "model": actual_model,
-                "messages": active_messages,
-                "tools": self.get_tools(),
-                "stream": True
-              }
+            kwargs = {
+              "model": actual_model,
+              "messages": active_messages,
+              "tools": self.get_tools(),
+              "stream": True
+            }
+            if extra_body:
+              kwargs["extra_body"] = extra_body
+
+            stream = None
+            if self.supports_stream_options(actual_model):
+              try:
+                stream_kwargs = dict(kwargs)
+                stream_kwargs["stream_options"] = {"include_usage": True}
+                stream = self._create_completion(**stream_kwargs)
+              except Exception as e:
+                if self._is_retryable_exception(e):
+                  raise
+                logger.debug(f"Failed to call API with stream_options: {e}. Retrying without stream_options.")
+                self.mark_stream_options_unsupported(actual_model)
+                self._throttle_request()
+
+            if stream is None:
               try:
                 stream = self._create_completion(**kwargs)
               except Exception as e2:
@@ -1353,10 +1388,11 @@ class LLMMixin:
               self.token_to_char_ratio = 0.8 * self.token_to_char_ratio + 0.2 * current_ratio
 
           if c_tok is None:
-            out_content = content_accumulated or ""
-            reasoning_accumulated = (extra_fields_accumulated.get("reasoning_content") or 
-                                     extra_fields_accumulated.get("reasoning") or "")
-            c_tok = self.count_tokens_estimate(out_content) + self.count_tokens_estimate(reasoning_accumulated)
+            c_tok = self._calculate_completion_tokens(
+              content=content_accumulated,
+              tool_calls=tool_calls_accumulated,
+              extra_fields=extra_fields_accumulated
+            )
 
           self.cumulative_prompt_tokens = getattr(self, "cumulative_prompt_tokens", 0) + p_tok
           self.cumulative_completion_tokens = getattr(self, "cumulative_completion_tokens", 0) + c_tok
@@ -1579,7 +1615,11 @@ class LLMMixin:
 # Module-level aliases for backward compatibility
 _invalidate_token_cache = LLMMixin._invalidate_token_cache
 count_tokens_estimate = LLMMixin.count_tokens_estimate
+_calculate_tokens_for_message = LLMMixin._calculate_tokens_for_message
 _calculate_tokens_for_messages = LLMMixin._calculate_tokens_for_messages
+_calculate_completion_tokens = LLMMixin._calculate_completion_tokens
+supports_stream_options = LLMMixin.supports_stream_options
+mark_stream_options_unsupported = LLMMixin.mark_stream_options_unsupported
 init_client = LLMMixin.init_client
 _create_completion = LLMMixin._create_completion
 _throttle_request = LLMMixin._throttle_request

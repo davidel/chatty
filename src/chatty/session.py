@@ -1479,28 +1479,28 @@ class ChatbotSession(LLMMixin):
           actual_model, extra_body = self._resolve_model_and_provider(self.model)
           
           self._throttle_request()
-          try:
-            kwargs = {
-              "model": actual_model,
-              "messages": active_messages,
-              "stream": True,
-              "stream_options": {"include_usage": True}
-            }
-            if extra_body:
-              kwargs["extra_body"] = extra_body
-            stream = self._create_completion(**kwargs)
-          except Exception as e:
-            if self._is_retryable_exception(e):
-              raise
-            logger.debug(f"Failed to call API with stream_options: {e}. Retrying without stream_options.")
-            self._throttle_request()
-            kwargs = {
-              "model": actual_model,
-              "messages": active_messages,
-              "stream": True
-            }
-            if extra_body:
-              kwargs["extra_body"] = extra_body
+          kwargs = {
+            "model": actual_model,
+            "messages": active_messages,
+            "stream": True
+          }
+          if extra_body:
+            kwargs["extra_body"] = extra_body
+
+          stream = None
+          if self.supports_stream_options(actual_model):
+            try:
+              stream_kwargs = dict(kwargs)
+              stream_kwargs["stream_options"] = {"include_usage": True}
+              stream = self._create_completion(**stream_kwargs)
+            except Exception as e:
+              if self._is_retryable_exception(e):
+                raise
+              logger.debug(f"Failed to call API with stream_options: {e}. Retrying without stream_options.")
+              self.mark_stream_options_unsupported(actual_model)
+              self._throttle_request()
+
+          if stream is None:
             stream = self._create_completion(**kwargs)
           
           extra_fields_accumulated = {
