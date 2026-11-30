@@ -151,7 +151,7 @@ class SessionConfig:
   max_thinking_chars: int = 12000
   max_thinking_leeway_chars: int = 2000
   api_delay: float = 2.5
-  api_timeout: float = 60.0
+  api_timeout: float = 90.0
   oracle_timeout: float = 180.0
   profile: str = "coder"
   discovery_timeout: Optional[float] = None
@@ -182,12 +182,16 @@ class SessionConfig:
 
 
 from chatty.ui import LazyMarkdown, optional_live, ChattyCompleter, LiveScreenLayout
-from chatty.models_config import (
+from chatty.project_config import (
   find_workspace_root,
   get_saved_models,
   save_model_for_task,
-  save_models_for_tasks
+  save_models_for_tasks,
+  get_saved_config,
+  save_config_value,
+  save_config_values
 )
+from chatty.config_specs import CONFIG_SPECS
 
 
 def resolve_path(path_str: str, workspace_root: str) -> str:
@@ -345,7 +349,7 @@ class ChatbotSession(LLMMixin):
     max_thinking_chars: int = 12000,
     max_thinking_leeway_chars: int = 2000,
     api_delay: float = 2.5,
-    api_timeout: float = 60.0,
+    api_timeout: float = 90.0,
     oracle_timeout: float = 180.0,
     discovery_timeout: Optional[float] = None,
     profile: str = "coder",
@@ -619,6 +623,7 @@ class ChatbotSession(LLMMixin):
     self._finalizer = weakref.finalize(self, cleanup_resources, self.background_commands, self.sandbox, self.backend)
     self.load_skills()
     logger.info(f"ChatbotSession initialized. Provider: {self.provider}, Model: {self.model}, Sandbox: {self.sandbox}, Backend: {self.backend.get_name()}")
+    self._initialized = True
 
   def _init_backend(self):
     backend_mode = self.config.backend
@@ -766,16 +771,21 @@ class ChatbotSession(LLMMixin):
         except Exception as e:
           logger.error(f"Failed to change directory to new sandbox: {e}")
       elif name in ("model", "oracle_model", "discovery_model", "roundtable_models", "roundtable_moderator") and value:
-        if name == "model":
-          task_name = "main"
-        elif name == "oracle_model":
-          task_name = "oracle"
-        elif name == "discovery_model":
-          task_name = "discovery"
-        else:
-          task_name = name
-        sandbox_dir = getattr(self, "sandbox", None)
-        save_model_for_task(task_name, value, sandbox=sandbox_dir)
+        if self.__dict__.get("_initialized", False):
+          if name == "model":
+            task_name = "main"
+          elif name == "oracle_model":
+            task_name = "oracle"
+          elif name == "discovery_model":
+            task_name = "discovery"
+          else:
+            task_name = name
+          sandbox_dir = getattr(self, "sandbox", None)
+          save_model_for_task(task_name, value, sandbox=sandbox_dir)
+      elif name in CONFIG_SPECS:
+        if self.__dict__.get("_initialized", False):
+          sandbox_dir = getattr(self, "sandbox", None)
+          save_config_value(name, value, sandbox=sandbox_dir)
     else:
       super().__setattr__(name, value)
 

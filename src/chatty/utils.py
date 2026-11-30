@@ -630,7 +630,7 @@ def copy_to_clipboard(text: str) -> bool:
 class TimeoutStreamWrapper:
   """Wraps an iterator/stream with a per-chunk timeout and passes through close()."""
 
-  def __init__(self, stream: Any, timeout: float = 60.0):
+  def __init__(self, stream: Any, timeout: float = 90.0):
     self._stream = stream
     self._timeout = max(0.01, timeout)
     self._queue = queue.Queue(maxsize=16)

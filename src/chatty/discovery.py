@@ -218,7 +218,7 @@ def _run_scout_loop(
     actual_model, extra_body = session._resolve_model_and_provider(discovery_model)
     session._throttle_request()
 
-    discovery_timeout = getattr(session.config, "discovery_timeout", None) or getattr(session.config, "api_timeout", 60.0)
+    discovery_timeout = getattr(session.config, "discovery_timeout", None) or getattr(session.config, "api_timeout", 90.0)
     kwargs: Dict[str, Any] = {
       "model": actual_model,
       "messages": scout_messages,
@@ -537,7 +537,7 @@ def _run_scout_loop(
           half = max_tool_chars // 2
           msg["content"] = f"{c[:half]}\n\n... [truncated] ...\n\n{c[-half:]}"
 
-    discovery_timeout = getattr(session.config, "discovery_timeout", None) or getattr(session.config, "api_timeout", 60.0)
+    discovery_timeout = getattr(session.config, "discovery_timeout", None) or getattr(session.config, "api_timeout", 90.0)
     kwargs = {
       "model": actual_model,
       "messages": scout_messages,

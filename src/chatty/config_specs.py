@@ -51,8 +51,8 @@ CONFIG_SPECS: Dict[str, ConfigSpec] = {
   "api_timeout": ConfigSpec(
     name="api_timeout",
     type=float,
-    default=60.0,
-    description="Timeout in seconds for API requests and streams (default: 60.0).",
+    default=90.0,
+    description="Timeout in seconds for API requests and streams (default: 90.0).",
     flags=("--api-timeout",),
   ),
   "auto_approve": ConfigSpec(

@@ -169,7 +169,7 @@ class LLMMixin:
 
     timeout = kwargs.get("timeout")
     if timeout is None:
-      timeout = getattr(self.client, "timeout", None) or getattr(self.config, "api_timeout", 60.0)
+      timeout = getattr(self.client, "timeout", None) or getattr(self.config, "api_timeout", 90.0)
     litellm_kwargs["timeout"] = timeout
 
     logger.info(f"Sending API request to {self.provider} (model={actual_model}, timeout={timeout:.1f}s)...")
@@ -310,7 +310,7 @@ class LLMMixin:
     actual_model, extra_body = self._resolve_model_and_provider(model_id)
     self._throttle_request()
 
-    req_timeout = timeout or getattr(self.config, "api_timeout", 60.0)
+    req_timeout = timeout or getattr(self.config, "api_timeout", 90.0)
     kwargs: Dict[str, Any] = {
       "model": actual_model,
       "messages": messages,

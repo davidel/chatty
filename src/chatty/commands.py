@@ -1591,7 +1591,7 @@ def cmd_roundtable_moderator(session: Any, arg: str) -> bool:
 
 
 def cmd_roundtable_log(session: Any, arg: str) -> bool:
-  from chatty.models_config import get_project_chatty_dir
+  from chatty.project_config import get_project_chatty_dir
   chatty_dir = get_project_chatty_dir(getattr(session, "sandbox", None))
   if not chatty_dir:
     console.print("[yellow]No .chatty directory found in this project.[/yellow]")

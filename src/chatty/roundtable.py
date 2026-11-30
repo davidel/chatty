@@ -18,7 +18,7 @@ from rich.text import Text
 from chatty.tools import TOOLS_SCHEMA
 from chatty.llm import truncate_thinking_by_line
 from chatty.utils import repair_json
-from chatty.models_config import get_saved_models, get_project_chatty_dir
+from chatty.project_config import get_saved_models, get_project_chatty_dir
 
 logger = logging.getLogger("chatty")
 console = Console()

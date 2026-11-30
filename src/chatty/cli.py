@@ -221,9 +221,37 @@ def main():
   sandbox_specified = args.sandbox is not None
   sandbox_dir = args.sandbox if sandbox_specified else "./sandbox"
 
-  from chatty.models_config import get_saved_models, save_models_for_tasks
+  from chatty.project_config import get_saved_models, save_models_for_tasks, get_saved_config
   saved_models = get_saved_models(sandbox=sandbox_dir if sandbox_specified else None)
+  saved_config = get_saved_config(sandbox=sandbox_dir if sandbox_specified else None)
   saved_main = saved_models.get("main")
+
+  from chatty.config_specs import CONFIG_SPECS
+
+  def _was_flag_specified(spec, argv):
+    for a in argv[1:]:
+      for flag in spec.flags:
+        if a == flag or a.startswith(flag + "="):
+          return True
+        if flag.startswith("--"):
+          no_flag = "--no-" + flag[2:]
+          if a == no_flag or a.startswith(no_flag + "="):
+            return True
+    return False
+
+  for spec_name, spec in CONFIG_SPECS.items():
+    if spec_name in ("discovery_model",):
+      continue
+    if spec_name in saved_config and not _was_flag_specified(spec, sys.argv):
+      raw_val = saved_config[spec_name]
+      try:
+        if isinstance(raw_val, spec.type) and (spec.choices is None or raw_val in spec.choices):
+          parsed_val = raw_val
+        else:
+          parsed_val = spec.parse_value(str(raw_val))
+        setattr(args, spec_name, parsed_val)
+      except Exception as e:
+        logger.debug(f"Failed to apply saved config for '{spec_name}': {e}")
 
   from urllib.parse import urlparse
 

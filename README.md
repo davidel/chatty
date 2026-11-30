@@ -70,8 +70,8 @@ python3 -m chatty [options]
 | Parameter | Short | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--provider` | `-p` | string | `ollama` | Backend provider to use (e.g., `ollama`, `openrouter`, `anthropic`, `chatty`, etc.). If omitted and `--url` is set, resolves automatically to the domain of the URL. |
-| `--model` | `-m` | string | *Auto-resolved* | Model identifier(s) to load. Can be specified multiple times or as comma-separated values. The first becomes the active model. If omitted, reuses the saved model from `.chatty/models.json` if available. Otherwise, Ollama auto-detects first local model (falls back to `qwen2.5-coder:7b`) and OpenRouter dynamically defaults to the most popular free model (falls back to `google/gemini-2.5-flash:free`). Custom: required (no fallback). |
-| `--oracle-model` | *None* | string | *None* | Model identifier to use as the oracle. If omitted, reuses the saved oracle model from `.chatty/models.json` if available. |
+| `--model` | `-m` | string | *Auto-resolved* | Model identifier(s) to load. Can be specified multiple times or as comma-separated values. The first becomes the active model. If omitted, reuses the saved model from `.chatty/config.json` (or migrated from `models.json`) if available. Otherwise, Ollama auto-detects first local model (falls back to `qwen2.5-coder:7b`) and OpenRouter dynamically defaults to the most popular free model (falls back to `google/gemini-2.5-flash:free`). Custom: required (no fallback). |
+| `--oracle-model` | *None* | string | *None* | Model identifier to use as the oracle. If omitted, reuses the saved oracle model from `.chatty/config.json` if available. |
 | `--context-size` | `-c` | integer | `8192` | Target context window length constraint in tokens. |
 | `--sandbox` | `-s` | string | `./sandbox` | Path to the sandboxed folder. All writes and runs are jailed inside this directory. If neither Docker, Bubblewrap, nor Landlock is available and `--sandbox` is specified, Chatty aborts to prevent un-sandboxed execution unless `--backend none` is passed. |
 | `--skills-path` | `-k` | string | *None* | Custom directory paths to scan for static/dynamic Skills (can be specified multiple times). |
@@ -98,14 +98,14 @@ python3 -m chatty [options]
 | `--max-thinking-chars` | *None* | integer | `12000` | Maximum internal thinking characters before prompting the user. |
 | `--max-thinking-leeway-chars` | *None* | integer | `2000` | Leeway in characters beyond the maximum before hard-aborting or prompting. |
 | `--api-delay` | *None* | float | `2.5` | Minimum delay in seconds between consecutive API requests. |
-| `--api-timeout` | *None* | float | `60.0` | Timeout in seconds for API requests and streams. |
+| `--api-timeout` | *None* | float | `90.0` | Timeout in seconds for API requests and streams. |
 | `--oracle-timeout` | *None* | float | `180.0` | Timeout in seconds for oracle API requests and streams. |
 | `--repo-map / --no-repo-map` | *None* | flag | `True` | Include a Tree-Sitter / PageRank repository map in the system prompt. |
 | `--repo-map-tokens` | *None* | integer | `1024` | Target token budget for the repository map. |
-| `--discovery-model` | *None* | string | *Auto-resolved* | Model identifier for the discovery/scout agent. If omitted, reuses the saved discovery model from `.chatty/models.json` if available; otherwise dynamically selects a fast, low-cost coding model on OpenRouter, a local coder model on Ollama, or falls back to the active model. |
+| `--discovery-model` | *None* | string | *Auto-resolved* | Model identifier for the discovery/scout agent. If omitted, reuses the saved discovery model from `.chatty/config.json` if available; otherwise dynamically selects a fast, low-cost coding model on OpenRouter, a local coder model on Ollama, or falls back to the active model. |
 | `--discovery-loops` | *None* | integer | `50` | Maximum tool execution loops allowed for the discovery agent. |
-| `--roundtable-models` | `-rm` | string | *None* | Comma-separated model identifiers for the round table expert panel. If omitted, loads saved models from `.chatty/models.json` or falls back to active model. |
-| `--roundtable-moderator` | *None* | string | *None* | Model identifier for the round table moderator. If omitted, loads saved moderator from `.chatty/models.json` or falls back to active model. |
+| `--roundtable-models` | `-rm` | string | *None* | Comma-separated model identifiers for the round table expert panel. If omitted, loads saved models from `.chatty/config.json` or falls back to active model. |
+| `--roundtable-moderator` | *None* | string | *None* | Model identifier for the round table moderator. If omitted, loads saved moderator from `.chatty/config.json` or falls back to active model. |
 | `--roundtable-timeout` | *None* | float | `120.0` | Timeout in seconds for round table expert API requests and streams. |
 | `--backend` | `-B` | string | `auto` | Execution backend for shell commands: `auto` (default: Docker if available, else Bubblewrap/Landlock on Linux, else fails if `--sandbox` specified), `docker` (companion container), `bwrap` (Bubblewrap sandbox), `landlock` (Linux Landlock LSM), or `none` (direct host execution). |
 | `--docker-image` | *None* | string | `chatty-sandbox:<user>` | Docker image tag to use for the companion container. |
@@ -392,23 +392,29 @@ The configuration syntax follows the standard `mcpServers` format:
 ### Scratchpad & Workspace Cleanliness (`.chatty/scratch/`)
 Chatty instructs the agent to store all temporary test scripts, one-off execution snippets, scratchpad notes, and intermediate debug files inside `.chatty/scratch/` (relative to the sandbox root) to prevent workspace clutter and avoid polluting `git status`. When exiting Chatty, if any files exist in `.chatty/scratch/`, the CLI interactively prompts whether you want to clean them up or preserve them.
 
-### Persistent Task Model Selections (`.chatty/models.json`)
-Chatty remembers your latest model selections for each task (`main`, `oracle`, `discovery`, `roundtable_models`, `roundtable_moderator`) inside the project's `.chatty/models.json` file.
-When launching Chatty in a project without specifying model options on the command line (`--model`, `--oracle-model`, `--discovery-model`, `--roundtable-models`, `--roundtable-moderator`), Chatty automatically reuses the latest selections recorded in `.chatty/models.json`:
+### Persistent Configuration & Task Model Selections (`.chatty/config.json`)
+Chatty remembers your latest model selections for each task (`main`, `oracle`, `discovery`, `roundtable_models`, `roundtable_moderator`) and runtime configuration settings (`api_timeout`, `api_delay`, `auto_approve`, etc.) inside the project's `.chatty/config.json` file.
+When launching Chatty in a project without specifying model or configuration options on the command line, Chatty automatically reuses the latest selections recorded in `.chatty/config.json` (and automatically migrates legacy `.chatty/models.json` if found):
 ```json
 {
-  "main": "qwen2.5-coder:7b",
-  "oracle": "deepseek-coder",
-  "discovery": "google/gemini-2.5-flash:free",
-  "roundtable_models": [
-    "ollama/qwen2.5-coder:7b",
-    "ollama/llama3.2:3b",
-    "openrouter/google/gemini-2.0-flash-lite:free"
-  ],
-  "roundtable_moderator": "ollama/qwen2.5-coder:7b"
+  "models": {
+    "main": "qwen2.5-coder:7b",
+    "oracle": "deepseek-coder",
+    "discovery": "google/gemini-2.5-flash:free",
+    "roundtable_models": [
+      "ollama/qwen2.5-coder:7b",
+      "ollama/llama3.2:3b",
+      "openrouter/google/gemini-2.0-flash-lite:free"
+    ],
+    "roundtable_moderator": "ollama/qwen2.5-coder:7b"
+  },
+  "config": {
+    "api_timeout": 120.0,
+    "api_delay": 2.5
+  }
 }
 ```
-Updating models via CLI arguments or interactive slash commands (`/model`, `/oracle`, `/discovery_model`, `/roundtable_models`, `/roundtable_moderator`) automatically persists the selection for that task to `.chatty/models.json`.
+Updating models via CLI arguments or interactive slash commands (`/model`, `/oracle`, `/discovery_model`, `/roundtable_models`, `/roundtable_moderator`) automatically persists the selection to `.chatty/config.json`. Similarly, updating runtime settings via `/config key=value` or dedicated toggles (like `/auto_approve`) automatically persists the configuration without requiring a session restart.
 
 
 ### Code Search & Diagnostics

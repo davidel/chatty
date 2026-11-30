@@ -37,7 +37,7 @@ def list_cached_sessions(sandbox_dir: str) -> List[Dict[str, Any]]:
   if not os.path.isdir(cache_dir):
     return []
 
-  ignored_names = {"repo_map.json", "symbol_cache.json", "models.json", "mcp.json"}
+  ignored_names = {"repo_map.json", "symbol_cache.json", "models.json", "config.json", "mcp.json"}
   sessions: List[Dict[str, Any]] = []
 
   for filename in os.listdir(cache_dir):
