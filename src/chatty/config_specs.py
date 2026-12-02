@@ -63,6 +63,13 @@ CONFIG_SPECS: Dict[str, ConfigSpec] = {
     description="Automatically approve file changes without interactive prompt.",
     flags=("--auto-approve",),
   ),
+  "autosave_interval": ConfigSpec(
+    name="autosave_interval",
+    type=int,
+    default=60,
+    description="Interval in seconds between automatic periodic saves of 'last-session' (0 to disable, default: 60).",
+    flags=("--autosave-interval",),
+  ),
   "god_mode": ConfigSpec(
     name="god_mode",
     type=bool,

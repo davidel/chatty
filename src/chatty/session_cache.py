@@ -10,6 +10,8 @@ from chatty.backup import ensure_gitignore_ignores_chatty
 logger = logging.getLogger("chatty")
 
 DEFAULT_MAX_CACHED_SESSIONS = 8
+LAST_SESSION_ID = "last-session"
+LAST_SESSION_FILENAME = "last-session.json"
 
 
 def get_session_cache_dir(sandbox_dir: str) -> str:
@@ -62,7 +64,9 @@ def list_cached_sessions(sandbox_dir: str) -> List[Dict[str, Any]]:
       continue
 
     session_id = data.get("session_id")
-    if not session_id:
+    if filename == LAST_SESSION_FILENAME:
+      session_id = LAST_SESSION_ID
+    elif not session_id:
       stem = os.path.splitext(filename)[0]
       if stem.startswith("session_"):
         stem = stem[len("session_"):]
@@ -108,9 +112,12 @@ def list_cached_sessions(sandbox_dir: str) -> List[Dict[str, Any]]:
 
 
 def prune_cached_sessions(sandbox_dir: str, max_sessions: int = DEFAULT_MAX_CACHED_SESSIONS) -> None:
-  """Keeps only the most recent max_sessions in .chatty/cache/."""
+  """Keeps only the most recent max_sessions in .chatty/cache/ (excluding last-session)."""
   try:
-    sessions = list_cached_sessions(sandbox_dir)
+    sessions = [
+      s for s in list_cached_sessions(sandbox_dir)
+      if s.get("filename") != LAST_SESSION_FILENAME
+    ]
     if len(sessions) > max_sessions:
       to_remove = sessions[max_sessions:]
       for s in to_remove:
@@ -136,6 +143,15 @@ def save_cached_session(session: Any, max_sessions: int = DEFAULT_MAX_CACHED_SES
   save_path = os.path.join(cache_dir, f"session_{session_id}.json")
   session.save_session(save_path)
   prune_cached_sessions(session.sandbox, max_sessions=max_sessions)
+  return save_path
+
+
+def save_last_session(session: Any) -> str:
+  """Saves current session state to .chatty/cache/last-session.json."""
+  cache_dir = get_session_cache_dir(session.sandbox)
+  ensure_gitignore_ignores_chatty(session.sandbox)
+  save_path = os.path.join(cache_dir, LAST_SESSION_FILENAME)
+  session.save_session(save_path, session_id_override=LAST_SESSION_ID)
   return save_path
 
 

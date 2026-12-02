@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import weakref
@@ -145,6 +146,7 @@ class SessionConfig:
   prompt_caching: bool = False
   headless: bool = False
   auto_approve: bool = False
+  autosave_interval: int = 60
   god_mode: bool = False
   whitelist: List[str] = field(default_factory=list)
   models: List[str] = field(default_factory=list)
@@ -343,6 +345,7 @@ class ChatbotSession(LLMMixin):
     prompt_caching: bool = False,
     headless: bool = False,
     auto_approve: bool = False,
+    autosave_interval: int = 60,
     god_mode: bool = False,
     whitelist: Optional[List[str]] = None,
     models: Optional[List[str]] = None,
@@ -411,6 +414,7 @@ class ChatbotSession(LLMMixin):
         prompt_caching=prompt_caching,
         headless=headless,
         auto_approve=auto_approve,
+        autosave_interval=autosave_interval,
         god_mode=god_mode,
         whitelist=whitelist or [],
         models=models or ([model] if model else []),
@@ -556,6 +560,11 @@ class ChatbotSession(LLMMixin):
     self._scratch_handled = False
     self.session_id = str(uuid.uuid4())[:8]
     self._auto_save_handled = False
+    self._session_save_lock = threading.Lock()
+    self._last_autosaved_signature = None
+    self._autosave_stop_event = threading.Event()
+    self._autosave_wakeup_event = threading.Event()
+    self._autosave_thread: Optional[threading.Thread] = None
     from chatty.backup import ensure_gitignore_ignores_chatty
     ensure_gitignore_ignores_chatty(self.sandbox)
     
@@ -622,6 +631,7 @@ class ChatbotSession(LLMMixin):
         console.print("[bold green]Bubblewrap sandbox writable mounts reset.[/bold green]")
     self._finalizer = weakref.finalize(self, cleanup_resources, self.background_commands, self.sandbox, self.backend)
     self.load_skills()
+    self.start_autosave()
     logger.info(f"ChatbotSession initialized. Provider: {self.provider}, Model: {self.model}, Sandbox: {self.sandbox}, Backend: {self.backend.get_name()}")
     self._initialized = True
 
@@ -763,6 +773,10 @@ class ChatbotSession(LLMMixin):
     config = self.__dict__.get("config")
     if name != "config" and config is not None and hasattr(config, name):
       setattr(config, name, value)
+      if name == "autosave_interval":
+        wakeup = self.__dict__.get("_autosave_wakeup_event")
+        if wakeup is not None:
+          wakeup.set()
       if name == "sandbox":
         try:
           abs_val = os.path.abspath(value)
@@ -1663,45 +1677,61 @@ class ChatbotSession(LLMMixin):
     
     self._print("[bold green]Conversation history cleared and recap reloaded.[/bold green]")
 
-  def save_session(self, file_path: str):
-    """Saves session state to a JSON file."""
+  def save_session(self, file_path: str, session_id_override: Optional[str] = None):
+    """Saves session state to a JSON file atomically."""
     file_path = os.path.expanduser(file_path)
     if not os.path.isabs(file_path):
       file_path = os.path.join(self.sandbox, file_path)
     dir_name = os.path.dirname(file_path)
     if dir_name:
       os.makedirs(dir_name, exist_ok=True)
-    session_data = {
-      "session_id": getattr(self, "session_id", None),
-      "timestamp": time.time(),
-      "provider": self.provider,
-      "model": self.model,
-      "models": self.models,
-      "oracle_model": getattr(self, "oracle_model", None),
-      "discovery_model": getattr(self, "discovery_model", None),
-      "discovery_loops": getattr(self, "discovery_loops", 50),
-      "roundtable_models": getattr(self, "roundtable_models", []),
-      "roundtable_moderator": getattr(self, "roundtable_moderator", None),
-      "context_size": self.context_size,
-      "sandbox": self.sandbox,
-      "max_loops": self.max_loops,
-      "system_prompt": self.system_prompt,
-      "explicit_skills": self.explicit_skills,
-      "messages": self.messages,
-      "tool_calls_count": self.tool_calls_count,
-      "external_binaries_count": self.external_binaries_count,
-      "external_binaries_breakdown": self.external_binaries_breakdown,
-      "cumulative_prompt_tokens": getattr(self, "cumulative_prompt_tokens", 0),
-      "cumulative_completion_tokens": getattr(self, "cumulative_completion_tokens", 0),
-      "token_to_char_ratio": getattr(self, "token_to_char_ratio", 0.25),
-      "model_usage": getattr(self, "model_usage", {}),
-    }
-    if self.api_key:
-      session_data["api_key"] = self.api_key
-    if self.url:
-      session_data["url"] = self.url
-    with open(file_path, "w", encoding="utf-8") as f:
-      json.dump(session_data, f, indent=2, default=str)
+    save_lock = getattr(self, "_session_save_lock", None)
+    lock_ctx = save_lock if save_lock is not None else contextlib.nullcontext()
+    with lock_ctx:
+      session_data = {
+        "session_id": session_id_override or getattr(self, "session_id", None),
+        "timestamp": time.time(),
+        "provider": self.provider,
+        "model": self.model,
+        "models": list(self.models),
+        "oracle_model": getattr(self, "oracle_model", None),
+        "discovery_model": getattr(self, "discovery_model", None),
+        "discovery_loops": getattr(self, "discovery_loops", 50),
+        "roundtable_models": list(getattr(self, "roundtable_models", [])),
+        "roundtable_moderator": getattr(self, "roundtable_moderator", None),
+        "context_size": self.context_size,
+        "sandbox": self.sandbox,
+        "max_loops": self.max_loops,
+        "system_prompt": self.system_prompt,
+        "explicit_skills": list(self.explicit_skills),
+        "messages": list(self.messages),
+        "tool_calls_count": dict(self.tool_calls_count),
+        "external_binaries_count": self.external_binaries_count,
+        "external_binaries_breakdown": dict(self.external_binaries_breakdown),
+        "cumulative_prompt_tokens": getattr(self, "cumulative_prompt_tokens", 0),
+        "cumulative_completion_tokens": getattr(self, "cumulative_completion_tokens", 0),
+        "token_to_char_ratio": getattr(self, "token_to_char_ratio", 0.25),
+        "model_usage": dict(getattr(self, "model_usage", {})),
+      }
+      if self.api_key:
+        session_data["api_key"] = self.api_key
+      if self.url:
+        session_data["url"] = self.url
+      payload = json.dumps(session_data, indent=2, default=str)
+    fd, tmp_path = tempfile.mkstemp(dir=dir_name or ".", prefix=".tmp_session_", suffix=".json")
+    try:
+      with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(payload)
+        f.flush()
+        os.fsync(f.fileno())
+      os.replace(tmp_path, file_path)
+    except Exception:
+      try:
+        if os.path.exists(tmp_path):
+          os.remove(tmp_path)
+      except OSError:
+        pass
+      raise
 
   def load_session(self, file_path: str):
     """Loads session state from a JSON file."""
@@ -1715,7 +1745,7 @@ class ChatbotSession(LLMMixin):
         file_path = os.path.join(self.sandbox, file_path)
     with open(file_path, "r", encoding="utf-8") as f:
       session_data = json.load(f)
-    if "session_id" in session_data and session_data["session_id"]:
+    if "session_id" in session_data and session_data["session_id"] and session_data["session_id"] != "last-session":
       self.session_id = session_data["session_id"]
     if "provider" in session_data:
       self.provider = session_data["provider"]
@@ -2061,13 +2091,85 @@ class ChatbotSession(LLMMixin):
     from chatty.ui import start_interactive_loop
     start_interactive_loop(self)
 
+  def _get_autosave_signature(self) -> Tuple[Any, ...]:
+    msgs = self._messages
+    last_msg = msgs[-1] if msgs else None
+    last_len = len(str(last_msg.get("content", ""))) if isinstance(last_msg, dict) else 0
+    return (
+      len(msgs),
+      id(last_msg) if last_msg is not None else None,
+      last_len,
+      sum(self.tool_calls_count.values()),
+      getattr(self, "cumulative_prompt_tokens", 0),
+      getattr(self, "cumulative_completion_tokens", 0),
+    )
+
+  def save_last_session_if_dirty(self) -> Optional[str]:
+    """Saves last-session.json if the session has messages and changed since the last snapshot."""
+    if not getattr(self, "_messages", None):
+      return None
+    sig = self._get_autosave_signature()
+    if sig == getattr(self, "_last_autosaved_signature", None):
+      return None
+    try:
+      from chatty.session_cache import save_last_session
+      saved_path = save_last_session(self)
+      self._last_autosaved_signature = sig
+      return saved_path
+    except Exception as e:
+      logger.warning(f"Failed to periodically auto-save last-session: {e}")
+      return None
+
+  def _autosave_loop(self) -> None:
+    while not self._autosave_stop_event.is_set():
+      interval = getattr(self.config, "autosave_interval", 60)
+      if interval <= 0:
+        self._autosave_wakeup_event.wait(timeout=5.0)
+        self._autosave_wakeup_event.clear()
+        continue
+      woken = self._autosave_wakeup_event.wait(timeout=float(interval))
+      if self._autosave_stop_event.is_set():
+        break
+      if woken:
+        self._autosave_wakeup_event.clear()
+        continue
+      self.save_last_session_if_dirty()
+
+  def start_autosave(self) -> None:
+    """Starts the background periodic auto-save thread if not already running."""
+    if self._autosave_thread is not None and self._autosave_thread.is_alive():
+      return
+    self._autosave_stop_event.clear()
+    self._autosave_wakeup_event.clear()
+    self._autosave_thread = threading.Thread(
+      target=self._autosave_loop,
+      name="chatty-autosave",
+      daemon=True,
+    )
+    self._autosave_thread.start()
+
+  def stop_autosave(self) -> None:
+    """Stops the background periodic auto-save thread cleanly."""
+    stop_event = getattr(self, "_autosave_stop_event", None)
+    wakeup_event = getattr(self, "_autosave_wakeup_event", None)
+    thread = getattr(self, "_autosave_thread", None)
+    if stop_event is not None:
+      stop_event.set()
+    if wakeup_event is not None:
+      wakeup_event.set()
+    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+      thread.join(timeout=1.0)
+
   def auto_save_session(self, max_sessions: int = 8) -> Optional[str]:
     """Automatically saves session state to .chatty/cache/ on exit."""
+    self.stop_autosave()
     if getattr(self, "_auto_save_handled", False):
       return None
     self._auto_save_handled = True
     try:
       from chatty.session_cache import save_cached_session
+      if getattr(self, "_messages", None):
+        self.save_last_session_if_dirty()
       saved_path = save_cached_session(self, max_sessions=max_sessions)
       rel_path = os.path.relpath(saved_path, self.sandbox)
       self._print(f"[dim]Session auto-saved to {rel_path} (ID: {self.session_id})[/dim]")

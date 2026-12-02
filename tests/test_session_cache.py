@@ -214,6 +214,78 @@ class TestSessionCache(unittest.TestCase):
     prefix_texts = [c.text for c in completions_prefix]
     self.assertIn(s_id, prefix_texts)
 
+  def test_last_session_not_pruned_and_loadable(self):
+    cache_dir = get_session_cache_dir(self.sandbox_dir)
+    now = time.time()
+    for i in range(10):
+      session_id = f"sess_{i:02d}"
+      file_path = os.path.join(cache_dir, f"session_{session_id}.json")
+      data = {
+        "session_id": session_id,
+        "timestamp": now + i * 10,
+        "provider": "ollama",
+        "messages": [{"role": "user", "content": f"Message {i}"}]
+      }
+      with open(file_path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+    last_path = os.path.join(cache_dir, "last-session.json")
+    with open(last_path, "w", encoding="utf-8") as f:
+      json.dump({
+        "session_id": "last-session",
+        "timestamp": now - 1000,
+        "provider": "ollama",
+        "messages": [{"role": "user", "content": "Power outage recovery"}]
+      }, f)
+
+    prune_cached_sessions(self.sandbox_dir, max_sessions=8)
+    remaining = list_cached_sessions(self.sandbox_dir)
+    remaining_ids = [s["id"] for s in remaining]
+    self.assertIn("last-session", remaining_ids)
+    self.assertEqual(len(remaining), 9)
+
+    session = ChatbotSession(
+      provider="ollama",
+      model="test-model",
+      sandbox=self.sandbox_dir,
+      headless=True,
+      autosave_interval=0,
+    )
+    original_id = session.session_id
+    self.assertTrue(session.handle_command("/load_session last-session"))
+    self.assertEqual(session.session_id, original_id)
+    self.assertEqual(len(session.messages), 1)
+    self.assertEqual(session.messages[0]["content"], "Power outage recovery")
+    session.stop_autosave()
+
+  def test_periodic_autosave_saves_dirty_session_and_skips_empty(self):
+    with ChatbotSession(
+      provider="ollama",
+      model="test-model",
+      sandbox=self.sandbox_dir,
+      headless=True,
+      autosave_interval=1,
+    ) as session:
+      last_path = os.path.join(self.sandbox_dir, ".chatty", "cache", "last-session.json")
+      # Empty session should not create last-session.json
+      self.assertIsNone(session.save_last_session_if_dirty())
+      self.assertFalse(os.path.exists(last_path))
+
+      # Add a message and wait for periodic autosave
+      session.messages.append({"role": "user", "content": "Periodic snapshot"})
+      deadline = time.time() + 3.0
+      while not os.path.exists(last_path) and time.time() < deadline:
+        time.sleep(0.05)
+
+      self.assertTrue(os.path.exists(last_path))
+      with open(last_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+      self.assertEqual(data["session_id"], "last-session")
+      self.assertEqual(data["messages"][0]["content"], "Periodic snapshot")
+
+      # Calling save_last_session_if_dirty again without changes should be a no-op
+      self.assertIsNone(session.save_last_session_if_dirty())
+
 
 if __name__ == "__main__":
   unittest.main()

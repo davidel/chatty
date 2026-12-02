@@ -551,6 +551,18 @@ def start_interactive_loop(session: Any):
 
   session.show_status()
 
+  if hasattr(session, "list_sessions"):
+    try:
+      cached_sessions = session.list_sessions()
+      last_sess = next((s for s in cached_sessions if s.get("id") == "last-session"), None)
+      if last_sess:
+        session._print(
+          f"[dim]Last session available ({last_sess['formatted_time']}, {last_sess['formatted_size']}) "
+          "— run /load_session last-session to resume.[/dim]"
+        )
+    except Exception:
+      pass
+
   while True:
     # Format interactive prompt dynamically
     prompt_html = "&gt; "
