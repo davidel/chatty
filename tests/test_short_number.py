@@ -57,12 +57,14 @@ class TestShortNumber(unittest.TestCase):
         "completion_tokens": 9880645
       }
     }
-    # Check get_rich_status_bar output contains formatted usage (In/Out)
+    session._cached_history_tokens = 1500
+    # Check get_rich_status_bar output contains formatted context and usage (I/O)
     from rich.console import Console
     c = Console(width=200, record=True)
     c.print(session.get_rich_status_bar())
     rendered = c.export_text()
-    self.assertIn("Usage (In/Out): 20M/9.88M", rendered)
+    self.assertIn("Context: 1.5K/10K", rendered)
+    self.assertIn("Usage (I/O): 20M/9.88M", rendered)
 
 
 if __name__ == "__main__":

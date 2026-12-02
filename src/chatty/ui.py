@@ -453,6 +453,7 @@ def get_rich_status_bar(session: Any):
     session._cached_history_tokens = session._calculate_tokens_for_messages(session.prune_history(log=False))
 
   total_tokens = session._cached_history_tokens
+  context_str = f"{format_short_number(total_tokens)}/{format_short_number(session.context_size)}"
   model_usage = session.model_usage.get(session.model, {"prompt_tokens": 0, "completion_tokens": 0}) if hasattr(session, "model_usage") else {"prompt_tokens": 0, "completion_tokens": 0}
   prompt_tokens = model_usage.get("prompt_tokens", 0)
   completion_tokens = model_usage.get("completion_tokens", 0)
@@ -470,8 +471,8 @@ def get_rich_status_bar(session: Any):
   table.add_column()
   table.add_row(Text.from_markup(
     f" [bold]Model:[/bold] [green]{session.provider}[/green]:[yellow]{session.model}[/yellow] |"
-    f" [bold]Context:[/bold] {total_tokens}/{session.context_size} |"
-    f" [bold]Usage (In/Out):[/bold] {usage_str} |"
+    f" [bold]Context:[/bold] {context_str} |"
+    f" [bold]Usage (I/O):[/bold] {usage_str} |"
     f" [bold]Loops:[/bold] [cyan]{session.current_loop}/{session.max_loops}[/cyan] "
   ))
   return table
@@ -526,6 +527,7 @@ def start_interactive_loop(session: Any):
   def get_bottom_toolbar():
     active_messages = session.prune_history(log=False)
     total_tokens = session._calculate_tokens_for_messages(active_messages)
+    context_str = f"{format_short_number(total_tokens)}/{format_short_number(session.context_size)}"
     model_usage = session.model_usage.get(session.model, {"prompt_tokens": 0, "completion_tokens": 0}) if hasattr(session, "model_usage") else {"prompt_tokens": 0, "completion_tokens": 0}
     prompt_tokens = model_usage.get("prompt_tokens", 0)
     completion_tokens = model_usage.get("completion_tokens", 0)
@@ -538,8 +540,8 @@ def start_interactive_loop(session: Any):
 
     return HTML(
       f" <b>Model:</b> <ansigreen>{session.provider}</ansigreen>:<ansiyellow>{session.model}</ansiyellow> |"
-      f" <b>Context:</b> {total_tokens}/{session.context_size} |"
-      f" <b>Usage (In/Out):</b> {usage_str} |"
+      f" <b>Context:</b> {context_str} |"
+      f" <b>Usage (I/O):</b> {usage_str} |"
       f" <b>Loops:</b> <ansicyan>{session.current_loop}/{session.max_loops}</ansicyan> "
       f"{attach_part}"
     )
