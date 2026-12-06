@@ -118,6 +118,26 @@ def handle_patch_file(arguments: Dict[str, Any], session: Any) -> str:
   
   if not path:
     return "Error: Missing parameter 'path'."
+
+  if patch is not None and (search is not None or replace is not None):
+    if (
+      search is None
+      and replace is not None
+      and patch.lstrip().startswith("<<<<<<< SEARCH")
+      and "=======" not in patch
+      and ">>>>>>> REPLACE" not in patch
+    ):
+      stripped = patch.lstrip()
+      newline_idx = stripped.find("\n")
+      if newline_idx != -1:
+        recovered_search = stripped[newline_idx + 1:]
+        synthetic_patch = f"<<<<<<< SEARCH\n{recovered_search}\n=======\n{replace}\n>>>>>>> REPLACE"
+        return tool_patch_file(session.sandbox, path, synthetic_patch, dry_run=dry_run, session=session)
+    return (
+      "Error: Do not mix 'patch' with 'search'/'replace'. "
+      "Use either 'patch' (with full <<<<<<< SEARCH / ======= / >>>>>>> REPLACE blocks) "
+      "or 'search' and 'replace'."
+    )
     
   if patch is not None:
     return tool_patch_file(session.sandbox, path, patch, dry_run=dry_run, session=session)

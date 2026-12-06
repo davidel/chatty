@@ -323,20 +323,95 @@ def apply_shift(line: str, shift: int, indent_char: str) -> str:
 
 
 def compute_shift(file_slice_lines: List[str], search_slice_lines: List[str]) -> Tuple[int, str]:
-  """Computes indentation shift between file lines and search lines."""
-  for f_line, s_line in zip(file_slice_lines, search_slice_lines):
-    if f_line.strip() and s_line.strip():
-      char_f, count_f = get_indent_info(f_line)
-      _, count_s = get_indent_info(s_line)
-      if count_f > 0 or count_s > 0:
-        return count_f - count_s, char_f
-  f_line = next((l for l in file_slice_lines if l.strip()), "")
-  s_line = next((l for l in search_slice_lines if l.strip()), "")
-  if f_line and s_line:
+  """Computes a uniform indentation shift between file lines and search lines.
+
+  Returns (0, " ") if non-empty line counts differ, indent characters conflict,
+  or per-line shifts are not uniform across the block.
+  """
+  f_non_empty = [l for l in file_slice_lines if l.strip()]
+  s_non_empty = [l for l in search_slice_lines if l.strip()]
+  if not f_non_empty or len(f_non_empty) != len(s_non_empty):
+    return 0, " "
+
+  deltas = []
+  indent_char = None
+  for f_line, s_line in zip(f_non_empty, s_non_empty):
     char_f, count_f = get_indent_info(f_line)
-    _, count_s = get_indent_info(s_line)
-    return count_f - count_s, char_f
-  return 0, " "
+    char_s, count_s = get_indent_info(s_line)
+    if count_f > 0 and count_s > 0 and char_f != char_s:
+      return 0, " "
+    line_char = char_f if count_f > 0 else (char_s if count_s > 0 else " ")
+    if count_f > 0 or count_s > 0:
+      if indent_char is None:
+        indent_char = line_char
+      elif indent_char != line_char:
+        return 0, " "
+    deltas.append(count_f - count_s)
+
+  if len(set(deltas)) != 1:
+    return 0, " "
+  return deltas[0], indent_char or " "
+
+
+def _min_indent(lines: List[str], indent_char: str) -> Optional[int]:
+  """Returns the minimum leading indent count among non-empty lines, or None."""
+  counts = []
+  for line in lines:
+    if line.strip():
+      ch, cnt = get_indent_info(line)
+      if cnt > 0 and ch != indent_char:
+        return None
+      counts.append(cnt)
+  return min(counts) if counts else None
+
+
+def _build_replacement_text(
+  content: str,
+  start_char: int,
+  end_char: int,
+  search_block: str,
+  replace_block: str,
+  shift: int,
+  indent_char: str,
+  is_subline: bool,
+) -> str:
+  """Formats the replacement block, applying shift only when safe."""
+  has_crlf = "\r\n" in content
+  if is_subline:
+    if has_crlf:
+      return replace_block.replace("\r\n", "\n").replace("\n", "\r\n")
+    return replace_block
+
+  replace_lines = replace_block.replace("\r\n", "\n").split("\n")
+  effective_shift = shift
+  if effective_shift > 0:
+    file_slice_lines = content[start_char:end_char].replace("\r\n", "\n").split("\n")
+    search_lines = search_block.replace("\r\n", "\n").split("\n")
+    min_f = _min_indent(file_slice_lines, indent_char)
+    min_s = _min_indent(search_lines, indent_char)
+    min_r = _min_indent(replace_lines, indent_char)
+    if (
+      min_f is not None
+      and min_s is not None
+      and min_r is not None
+      and min_s < min_f
+      and min_r >= min_f
+    ):
+      effective_shift = 0
+
+  if effective_shift != 0:
+    shifted_lines = [apply_shift(line, effective_shift, indent_char) for line in replace_lines]
+    replace_text = "\n".join(shifted_lines)
+  else:
+    replace_text = "\n".join(replace_lines)
+
+  if end_char > start_char and content[end_char - 1] in ('\n', '\r'):
+    if not replace_text.endswith("\n"):
+      replace_text += "\n"
+
+  if has_crlf:
+    return replace_text.replace("\n", "\r\n")
+  return replace_text
 
 
 def normalize_code_line(line: str) -> str:
@@ -763,28 +838,10 @@ def tool_patch_file(sandbox_dir: str, path: str, patch: str, dry_run: bool = Fal
           mode_str = " (sub-line match)" if is_subline else ""
           block_reports.append(f"- Block {idx+1}: WOULD APPLY at line {line_num}{mode_str}")
 
-          replace_lines = replace_block.replace("\r\n", "\n").split("\n")
-          has_crlf = "\r\n" in simulated_content
-          if is_subline:
-            replace_block_final = replace_block
-            if has_crlf:
-              replace_block_final = replace_block.replace("\n", "\r\n")
-          else:
-            if shift != 0:
-              shifted_replace_lines = [apply_shift(line, shift, indent_char) for line in replace_lines]
-              replace_block_shifted = "\n".join(shifted_replace_lines)
-            else:
-              replace_block_shifted = "\n".join(replace_lines)
-
-            if end_char > start_char and simulated_content[end_char - 1] in ('\n', '\r'):
-              if not replace_block_shifted.endswith("\n"):
-                replace_block_shifted += "\n"
-
-            if has_crlf:
-              replace_block_final = replace_block_shifted.replace("\n", "\r\n")
-            else:
-              replace_block_final = replace_block_shifted
-
+          replace_block_final = _build_replacement_text(
+            simulated_content, start_char, end_char, search_block, replace_block,
+            shift, indent_char, is_subline,
+          )
           simulated_content = simulated_content[:start_char] + replace_block_final + simulated_content[end_char:]
 
       if has_error:
@@ -840,30 +897,10 @@ def tool_patch_file(sandbox_dir: str, path: str, patch: str, dry_run: bool = Fal
       indent_char = match_info[3] if len(match_info) > 3 else " "
       is_subline = match_info[4] if len(match_info) > 4 else False
 
-      replace_lines = replace_block.replace("\r\n", "\n").split("\n")
-      has_crlf = "\r\n" in content
-
-      if is_subline:
-        replace_block_final = replace_block
-        if has_crlf:
-          replace_block_final = replace_block.replace("\n", "\r\n")
-      else:
-        if shift != 0:
-          shifted_replace_lines = [apply_shift(line, shift, indent_char) for line in replace_lines]
-          replace_block_shifted = "\n".join(shifted_replace_lines)
-        else:
-          replace_block_shifted = "\n".join(replace_lines)
-
-        # Preserve trailing newline of the matched block
-        if end_char > start_char and content[end_char - 1] in ('\n', '\r'):
-          if not replace_block_shifted.endswith("\n"):
-            replace_block_shifted += "\n"
-
-        if has_crlf:
-          replace_block_final = replace_block_shifted.replace("\n", "\r\n")
-        else:
-          replace_block_final = replace_block_shifted
-
+      replace_block_final = _build_replacement_text(
+        content, start_char, end_char, search_block, replace_block,
+        shift, indent_char, is_subline,
+      )
       content = content[:start_char] + replace_block_final + content[end_char:]
 
     diff_shown = False

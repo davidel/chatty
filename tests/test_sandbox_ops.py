@@ -691,6 +691,67 @@ class TestSandboxOps(unittest.TestCase):
     self.assertIn("Malformed marker at line 5", res)
     self.assertIn("Expected '>>>>>>> REPLACE'", res)
 
+  def test_tool_patch_file_non_uniform_search_indent_no_shift(self):
+    test_file = "test_non_uniform_indent.py"
+    file_path = os.path.join(self.sandbox_dir, test_file)
+    with open(file_path, "w") as f:
+      f.write(
+        "def test_fn():\n"
+        "                      retry_max_wait_s=1.0)\n"
+        "\n"
+        "  monkeypatch.setattr(cli, '_open_store', fake_open_store)\n"
+        "  return 1\n"
+      )
+
+    # First line of SEARCH is missing 22-space continuation indent, rest matches at 2 spaces.
+    # REPLACE already has the intended 2-space indent and must NOT be shifted by +22.
+    patch = (
+      "<<<<<<< SEARCH\n"
+      "retry_max_wait_s=1.0)\n"
+      "\n"
+      "  monkeypatch.setattr(cli, '_open_store', fake_open_store)\n"
+      "=======\n"
+      "retry_max_wait_s=1.0)\n"
+      "\n"
+      "  import service\n"
+      "  monkeypatch.setattr(service, 'open_store', fake_open_store)\n"
+      ">>>>>>> REPLACE\n"
+    )
+    res = tool_patch_file(self.sandbox_dir, test_file, patch)
+    self.assertIn("Successfully updated file", res)
+    with open(file_path, "r") as f:
+      content = f.read()
+    self.assertEqual(
+      content,
+      "def test_fn():\n"
+      "retry_max_wait_s=1.0)\n"
+      "\n"
+      "  import service\n"
+      "  monkeypatch.setattr(service, 'open_store', fake_open_store)\n"
+      "  return 1\n",
+    )
+
+  def test_tool_patch_file_no_double_shift_when_replace_already_indented(self):
+    test_file = "test_no_double_shift.py"
+    file_path = os.path.join(self.sandbox_dir, test_file)
+    with open(file_path, "w") as f:
+      f.write("    def hello():\n        print('hi')\n")
+
+    # SEARCH is uniformly un-indented by 4 spaces, while REPLACE already has the file's 4/8 spaces.
+    patch = (
+      "<<<<<<< SEARCH\n"
+      "def hello():\n"
+      "    print('hi')\n"
+      "=======\n"
+      "    def hello():\n"
+      "        print('bye')\n"
+      ">>>>>>> REPLACE\n"
+    )
+    res = tool_patch_file(self.sandbox_dir, test_file, patch)
+    self.assertIn("Successfully updated file", res)
+    with open(file_path, "r") as f:
+      self.assertEqual(f.read(), "    def hello():\n        print('bye')\n")
+
   def test_make_file_preview_small(self):
     from chatty.tools import make_file_preview
     test_file = "preview_small.txt"

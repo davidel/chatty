@@ -361,6 +361,51 @@ scdiag-pretrain --model convvit \\
     with open(os.path.join(self.sandbox_dir, test_file), "r") as f:
       self.assertEqual(f.read(), "Line A\nLine B\n")
 
+  def test_patch_file_mixed_patch_and_replace_recovery(self):
+    class MockSession:
+      def __init__(self, sandbox):
+        self.sandbox = sandbox
+    session = MockSession(self.sandbox_dir)
+
+    test_file = "test_mixed_args.txt"
+    with open(os.path.join(self.sandbox_dir, test_file), "w") as f:
+      f.write("alpha\nbeta\ngamma\n")
+
+    res = execute_tool(
+      "patch_file",
+      {
+        "path": test_file,
+        "patch": "<<<<<<< SEARCH\nbeta",
+        "replace": "BETA",
+      },
+      session,
+    )
+    self.assertIn("Successfully updated file", res)
+    with open(os.path.join(self.sandbox_dir, test_file), "r") as f:
+      self.assertEqual(f.read(), "alpha\nBETA\ngamma\n")
+
+  def test_patch_file_mixed_patch_and_search_rejected(self):
+    class MockSession:
+      def __init__(self, sandbox):
+        self.sandbox = sandbox
+    session = MockSession(self.sandbox_dir)
+
+    test_file = "test_mixed_reject.txt"
+    with open(os.path.join(self.sandbox_dir, test_file), "w") as f:
+      f.write("alpha\n")
+
+    res = execute_tool(
+      "patch_file",
+      {
+        "path": test_file,
+        "patch": "<<<<<<< SEARCH\nalpha\n=======\nbeta\n>>>>>>> REPLACE",
+        "search": "alpha",
+        "replace": "beta",
+      },
+      session,
+    )
+    self.assertIn("Do not mix 'patch' with 'search'/'replace'", res)
+
   def test_brightdata_web_search(self):
     from unittest.mock import patch, MagicMock
 
