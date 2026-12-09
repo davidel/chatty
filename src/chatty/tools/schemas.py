@@ -549,7 +549,7 @@ TOOLS_SCHEMA = [
           },
           "options": {
             "type": "array",
-            "description": "Optional list of selection choices for the user to pick from.",
+            "description": "List of selection choices for the user to pick from. REQUIRED whenever asking the user to choose among alternatives (do not omit or leave choices only in thinking/text, or none will be shown).",
             "items": {
               "type": "string"
             }
