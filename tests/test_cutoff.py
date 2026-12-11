@@ -945,6 +945,164 @@ class TestUrlCaching(unittest.TestCase):
       if os.path.exists(tmp_path):
         os.remove(tmp_path)
 
+  def test_prune_history_strips_orphaned_assistant_tool_calls(self):
+    from chatty.session import ChatbotSession
+
+    session = ChatbotSession(
+      provider="openrouter",
+      model="gpt-luna-pro",
+      context_size=10000,
+      sandbox=self.sandbox_dir
+    )
+    session.messages = [
+      {"role": "user", "content": "Hello"},
+      {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [{"id": "orphan_1", "type": "function", "function": {"name": "t1", "arguments": "{}"}}]
+      },
+      {
+        "role": "assistant",
+        "content": "Checking files...",
+        "tool_calls": [{"id": "orphan_2", "type": "function", "function": {"name": "t2", "arguments": "{}"}}]
+      },
+      {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+          {"id": "valid_1", "type": "function", "function": {"name": "t3", "arguments": "{}"}},
+          {"id": "orphan_3", "type": "function", "function": {"name": "t4", "arguments": "{}"}},
+        ]
+      },
+      {"role": "tool", "tool_call_id": "valid_1", "name": "t3", "content": "ok"},
+    ]
+
+    pruned = session.prune_history(log=False)
+    # system + user + "Checking files..." + partial assistant + tool
+    self.assertEqual(len(pruned), 5)
+    self.assertEqual(pruned[1]["content"], "Hello")
+    self.assertEqual(pruned[2]["content"], "Checking files...")
+    self.assertNotIn("tool_calls", pruned[2])
+    self.assertEqual([tc["id"] for tc in pruned[3]["tool_calls"]], ["valid_1"])
+    self.assertEqual(pruned[4]["tool_call_id"], "valid_1")
+
+  def test_run_llm_cycle_interrupt_records_synthetic_tool_outputs(self):
+    import unittest.mock as mock
+    from chatty.session import ChatbotSession
+
+    session = ChatbotSession(
+      provider="openrouter",
+      model="gpt-luna-pro",
+      context_size=10000,
+      sandbox=self.sandbox_dir,
+      headless=True
+    )
+    session.add_user_message("Run two tools")
+
+    def make_tc(idx, call_id, name):
+      tc = mock.Mock()
+      tc.index = idx
+      tc.id = call_id
+      tc.function = mock.Mock()
+      tc.function.name = name
+      tc.function.arguments = "{}"
+      return tc
+
+    chunk = mock.Mock()
+    chunk.usage = None
+    chunk.model_extra = None
+    delta = mock.Mock()
+    delta.content = None
+    delta.reasoning = None
+    delta.reasoning_content = None
+    delta.reasoning_details = None
+    delta.thought_signature = None
+    delta.model_extra = None
+    delta.tool_calls = [make_tc(0, "call_ok", "tool_a"), make_tc(1, "call_int", "tool_b")]
+    choice = mock.Mock()
+    choice.delta = delta
+    choice.finish_reason = "tool_calls"
+    choice.model_extra = None
+    chunk.choices = [choice]
+
+    session.client = mock.Mock()
+    session.client.chat.completions.create.return_value = [chunk]
+
+    with mock.patch("chatty.llm.execute_tool", side_effect=["first_result", KeyboardInterrupt()]):
+      with self.assertRaises(KeyboardInterrupt):
+        session.run_llm_cycle()
+
+    tool_msgs = [m for m in session.messages if m.get("role") == "tool"]
+    self.assertEqual(len(tool_msgs), 2)
+    self.assertEqual(tool_msgs[0]["tool_call_id"], "call_ok")
+    self.assertEqual(tool_msgs[0]["content"], "first_result")
+    self.assertEqual(tool_msgs[1]["tool_call_id"], "call_int")
+    self.assertIn("interrupted", tool_msgs[1]["content"].lower())
+
+  def test_run_llm_cycle_finish_reason_length_drops_partial_tool_calls(self):
+    import unittest.mock as mock
+    from chatty.session import ChatbotSession
+
+    session = ChatbotSession(
+      provider="openrouter",
+      model="gpt-luna-pro",
+      context_size=10000,
+      sandbox=self.sandbox_dir,
+      headless=True
+    )
+    session.add_user_message("Do something")
+
+    tc = mock.Mock()
+    tc.index = 0
+    tc.id = "call_trunc"
+    tc.function = mock.Mock()
+    tc.function.name = "tool_a"
+    tc.function.arguments = '{"x": '
+
+    chunk_len = mock.Mock()
+    chunk_len.usage = None
+    chunk_len.model_extra = None
+    delta_len = mock.Mock()
+    delta_len.content = "Partial"
+    delta_len.reasoning = None
+    delta_len.reasoning_content = None
+    delta_len.reasoning_details = None
+    delta_len.thought_signature = None
+    delta_len.model_extra = None
+    delta_len.tool_calls = [tc]
+    choice_len = mock.Mock()
+    choice_len.delta = delta_len
+    choice_len.finish_reason = "length"
+    choice_len.model_extra = None
+    chunk_len.choices = [choice_len]
+
+    chunk_done = mock.Mock()
+    chunk_done.usage = None
+    chunk_done.model_extra = None
+    delta_done = mock.Mock()
+    delta_done.content = "Finished"
+    delta_done.reasoning = None
+    delta_done.reasoning_content = None
+    delta_done.reasoning_details = None
+    delta_done.thought_signature = None
+    delta_done.model_extra = None
+    delta_done.tool_calls = None
+    choice_done = mock.Mock()
+    choice_done.delta = delta_done
+    choice_done.finish_reason = "stop"
+    choice_done.model_extra = None
+    chunk_done.choices = [choice_done]
+
+    session.client = mock.Mock()
+    session.client.chat.completions.create.side_effect = [[chunk_len], [chunk_done]]
+
+    session.run_llm_cycle()
+
+    assistant_msgs = [m for m in session.messages if m.get("role") == "assistant"]
+    self.assertEqual(len(assistant_msgs), 2)
+    self.assertNotIn("tool_calls", assistant_msgs[0])
+    self.assertEqual(assistant_msgs[1]["content"], "Finished")
+
 
 if __name__ == "__main__":
     unittest.main()

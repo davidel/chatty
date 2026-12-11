@@ -877,19 +877,33 @@ class LLMMixin:
             "[bold red]⚠️  Critical: Your initial prompt/instructions have been pruned from context! "
             "The AI may lose track of the overall goal. Consider running '/compress' to reload a summary recap.[/bold red]\n"
           )
-    # Filter orphaned tool messages
+    # Filter orphaned tool messages and orphaned assistant tool_calls
     defined_ids = set()
+    tool_output_ids = set()
     for msg in pruned:
       if msg.get("role") == "assistant" and msg.get("tool_calls"):
         for tc in msg["tool_calls"]:
-          defined_ids.add(tc.get("id"))
+          if tc.get("id"):
+            defined_ids.add(tc["id"])
+      elif msg.get("role") == "tool" and msg.get("tool_call_id"):
+        tool_output_ids.add(msg["tool_call_id"])
 
     final_pruned = []
     for msg in pruned:
-      if msg.get("role") == "tool":
-        t_id = msg.get("tool_call_id")
-        if t_id not in defined_ids:
+      role = msg.get("role")
+      if role == "tool":
+        if msg.get("tool_call_id") not in defined_ids:
           continue
+      elif role == "assistant" and msg.get("tool_calls"):
+        matched_calls = [tc for tc in msg["tool_calls"] if tc.get("id") in tool_output_ids]
+        if len(matched_calls) != len(msg["tool_calls"]):
+          msg = dict(msg)
+          if matched_calls:
+            msg["tool_calls"] = matched_calls
+          else:
+            msg.pop("tool_calls", None)
+            if not msg.get("content"):
+              continue
       final_pruned.append(msg)
 
     if self.prompt_caching and final_pruned:
@@ -1507,7 +1521,7 @@ class LLMMixin:
       else:
         assistant_msg["content"] = None
 
-      if tool_calls_accumulated:
+      if tool_calls_accumulated and finish_reason != "length":
         assistant_msg["tool_calls"] = []
         for tc in tool_calls_accumulated:
           assistant_msg["tool_calls"].append({
@@ -1537,74 +1551,91 @@ class LLMMixin:
         break
 
       # Otherwise, execute requested tools sequentially
-      for idx, tc in enumerate(tool_calls_accumulated):
-        if idx > 0:
-          time.sleep(0.5)
-        t_id = tc["id"]
-        t_name = tc["function"]["name"]
-        t_args_raw = tc["function"]["arguments"]
+      completed_count = 0
+      try:
+        for idx, tc in enumerate(tool_calls_accumulated):
+          if idx > 0:
+            time.sleep(0.5)
+          t_id = tc["id"]
+          t_name = tc["function"]["name"]
+          t_args_raw = tc["function"]["arguments"]
 
-        try:
-          args_parsed = json.loads(t_args_raw) if t_args_raw else {}
-        except Exception:
           try:
-            args_parsed = json.loads(repair_json(t_args_raw)) if t_args_raw else {}
-          except Exception as e:
-            args_parsed = {}
-            t_result = f"Error: Arguments failed JSON parsing: {str(e)}"
-        else:
-          # Execute tool
-          token = active_session_var.set(self)
-          try:
-            if t_name in ("ask_question", "discover_context", "ask_oracle", "web_research", "ask_roundtable"):
-              logger.info(f"Executing tool {t_name} (id={t_id}) with arguments: {args_parsed}")
-              t_result = execute_tool(t_name, args_parsed, self)
-            else:
-              panels = [{
-                "title": "🔧 Executing Tool",
-                "content": Text.from_markup(f"Name: [cyan]{t_name}[/cyan]\nArguments: [yellow]{escape(json.dumps(args_parsed, indent=2))}[/yellow]"),
-                "border_style": "yellow"
-              }]
-              with optional_live(
-                LiveScreenLayout(panels, self.get_rich_status_bar()),
-                console=console,
-                enabled=not self.headless,
-                auto_refresh=False
-              ) as live:
-                self._active_live = live
-                try:
-                  logger.info(f"Executing tool {t_name} (id={t_id}) with arguments: {args_parsed}")
-                  t_result = execute_tool(t_name, args_parsed, self)
-                finally:
-                  self._active_live = None
-                # Remove status bar before exiting Live context
-                live.update(LiveScreenLayout(panels, None), refresh=True)
-          finally:
-            active_session_var.reset(token)
-            self.temp_allowed_ro_paths.clear()
-            self.temp_allowed_rw_paths.clear()
+            args_parsed = json.loads(t_args_raw) if t_args_raw else {}
+          except Exception:
+            try:
+              args_parsed = json.loads(repair_json(t_args_raw)) if t_args_raw else {}
+            except Exception as e:
+              args_parsed = {}
+              t_result = f"Error: Arguments failed JSON parsing: {str(e)}"
+          else:
+            # Execute tool
+            token = active_session_var.set(self)
+            try:
+              if t_name in ("ask_question", "discover_context", "ask_oracle", "web_research", "ask_roundtable"):
+                logger.info(f"Executing tool {t_name} (id={t_id}) with arguments: {args_parsed}")
+                t_result = execute_tool(t_name, args_parsed, self)
+              else:
+                panels = [{
+                  "title": "🔧 Executing Tool",
+                  "content": Text.from_markup(f"Name: [cyan]{t_name}[/cyan]\nArguments: [yellow]{escape(json.dumps(args_parsed, indent=2))}[/yellow]"),
+                  "border_style": "yellow"
+                }]
+                with optional_live(
+                  LiveScreenLayout(panels, self.get_rich_status_bar()),
+                  console=console,
+                  enabled=not self.headless,
+                  auto_refresh=False
+                ) as live:
+                  self._active_live = live
+                  try:
+                    logger.info(f"Executing tool {t_name} (id={t_id}) with arguments: {args_parsed}")
+                    t_result = execute_tool(t_name, args_parsed, self)
+                  finally:
+                    self._active_live = None
+                  # Remove status bar before exiting Live context
+                  live.update(LiveScreenLayout(panels, None), refresh=True)
+            finally:
+              active_session_var.reset(token)
+              self.temp_allowed_ro_paths.clear()
+              self.temp_allowed_rw_paths.clear()
 
-        # Print result summary nicely
-        self._print(Panel(
-          Text(t_result),
-          title="🔧 Tool Result",
-          border_style="dim yellow"
-        ))
+          # Print result summary nicely
+          self._print(Panel(
+            Text(t_result),
+            title="🔧 Tool Result",
+            border_style="dim yellow"
+          ))
 
-        truncated = "TRUNCATED" in t_result or "truncated" in t_result.lower() or "WARNING" in t_result
-        logger.info(f"Tool {t_name} (id={t_id}) completed. Result size: {len(t_result)} characters (truncated: {truncated})")
-        logger.debug(f"Tool {t_name} (id={t_id}) result content: {t_result}")
+          truncated = "TRUNCATED" in t_result or "truncated" in t_result.lower() or "WARNING" in t_result
+          logger.info(f"Tool {t_name} (id={t_id}) completed. Result size: {len(t_result)} characters (truncated: {truncated})")
+          logger.debug(f"Tool {t_name} (id={t_id}) result content: {t_result}")
 
-        # Record result for context as raw sanitized string (avoiding double-JSON encoding
-        # which corrupts backslashes in code, regexes, and escape sequences)
-        t_result_sanitized = sanitize_tool_output(t_result)
+          # Record result for context as raw sanitized string (avoiding double-JSON encoding
+          # which corrupts backslashes in code, regexes, and escape sequences)
+          t_result_sanitized = sanitize_tool_output(t_result)
 
-        self.messages.append({
-          "role": "tool",
-          "tool_call_id": t_id,
-          "name": t_name,
-          "content": t_result_sanitized
-        })
+          self.messages.append({
+            "role": "tool",
+            "tool_call_id": t_id,
+            "name": t_name,
+            "content": t_result_sanitized
+          })
+          completed_count = idx + 1
+      except BaseException as exc:
+        interrupted_msg = (
+          "Tool execution interrupted by user (Ctrl+C)."
+          if isinstance(exc, KeyboardInterrupt)
+          else f"Tool execution aborted: {exc}"
+        )
+        for tc in tool_calls_accumulated[completed_count:]:
+          self.messages.append({
+            "role": "tool",
+            "tool_call_id": tc["id"],
+            "name": tc["function"]["name"],
+            "content": interrupted_msg
+          })
+        raise
 
       loop_count += 1
 
