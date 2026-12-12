@@ -383,14 +383,14 @@ class DockerBackend(ExecutionBackend):
 
     if self.enable_auth_proxy and self.auth_proxy is None:
       try:
-        from chatty.auth_proxy import create_default_credential_proxy
-        self.auth_proxy = create_default_credential_proxy(rw_urls=self.rw_urls)
-        if self.auth_proxy.routes:
+        from superproxy import create_default_proxy
+        self.auth_proxy = create_default_proxy(rw_urls=self.rw_urls, bind_host="0.0.0.0")
+        if self.auth_proxy.handlers:
           self.auth_proxy.start()
           rw_msg = f"; RW storage enabled for: {self.rw_urls}" if self.rw_urls else ""
           self._notify(
             f"Credential proxy active on port {self.auth_proxy.port} "
-            f"({len(self.auth_proxy.routes)} service routes configured{rw_msg})."
+            f"({len(self.auth_proxy.handlers)} service routes configured{rw_msg})."
           )
       except Exception as e:
         logger.warning(f"Failed to initialize credential proxy: {e}")

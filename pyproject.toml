@@ -25,6 +25,7 @@ dependencies = [
   "litellm",
   "mcp",
   "pypdf",
+  "superproxy[all]>=0.3.0",
   "tree-sitter",
   "tree-sitter-python",
   "tree-sitter-c",
