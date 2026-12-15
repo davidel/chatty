@@ -215,7 +215,7 @@ def _run_scout_loop(
   max_retries = 3
 
   for loop_idx in range(loops_limit):
-    actual_model, extra_body = session._resolve_model_and_provider(discovery_model)
+    actual_model, extra_kwargs, extra_body = session._resolve_model_spec(discovery_model)
     session._throttle_request()
 
     discovery_timeout = getattr(session.config, "discovery_timeout", None) or getattr(session.config, "api_timeout", 90.0)
@@ -226,6 +226,8 @@ def _run_scout_loop(
       "stream": True,
       "timeout": discovery_timeout,
     }
+    if extra_kwargs:
+      kwargs.update(extra_kwargs)
     if extra_body:
       kwargs["extra_body"] = extra_body
 
@@ -521,7 +523,7 @@ def _run_scout_loop(
       f"Synthesizing final briefing (model: {escape(discovery_model)})..."
     )
 
-    actual_model, extra_body = session._resolve_model_and_provider(discovery_model)
+    actual_model, extra_kwargs, extra_body = session._resolve_model_spec(discovery_model)
     scout_messages.append({
       "role": "user",
       "content": "Investigation turn limit reached. Please synthesize all gathered context and information into the final Markdown briefing now."
@@ -544,6 +546,8 @@ def _run_scout_loop(
       "stream": True,
       "timeout": discovery_timeout,
     }
+    if extra_kwargs:
+      kwargs.update(extra_kwargs)
     if extra_body:
       kwargs["extra_body"] = extra_body
 

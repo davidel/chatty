@@ -531,6 +531,8 @@ def cmd_models(session: Any, arg: str) -> bool:
         resolved_name = session.models[idx - 1]
     except ValueError:
       pass
+    from chatty.providers import parse_model_spec
+    resolved_name, _ = parse_model_spec(resolved_name)
     if not getattr(session, "available_models", None):
       console.print("[yellow]Loading available models list...[/yellow]")
       from chatty.llm import fetch_available_models

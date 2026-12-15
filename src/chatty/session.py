@@ -1490,7 +1490,7 @@ class ChatbotSession(LLMMixin):
                            console=console, enabled=not self.headless, refresh_per_second=12) as live:
           
           # Resolve model and provider
-          actual_model, extra_body = self._resolve_model_and_provider(self.model)
+          actual_model, extra_kwargs, extra_body = self._resolve_model_spec(self.model)
           
           self._throttle_request()
           kwargs = {
@@ -1498,6 +1498,8 @@ class ChatbotSession(LLMMixin):
             "messages": active_messages,
             "stream": True
           }
+          if extra_kwargs:
+            kwargs.update(extra_kwargs)
           if extra_body:
             kwargs["extra_body"] = extra_body
 

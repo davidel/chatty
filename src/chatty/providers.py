@@ -3,7 +3,7 @@ import time
 import json
 import logging
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import urllib.request
 import urllib.parse
 
@@ -71,6 +71,31 @@ def save_cached_models(models: List[Dict[str, Any]]):
     pass
 
 
+REASONING_LEVELS = ("low", "medium", "high", "off")
+
+
+def parse_model_spec(model_spec: str) -> Tuple[str, Dict[str, str]]:
+  """Splits a model specification string on '@' into (base_model, options_dict)."""
+  if not model_spec or "@" not in model_spec:
+    return model_spec, {}
+  parts = model_spec.split("@")
+  base_model = parts[0].strip()
+  options: Dict[str, str] = {}
+  for part in parts[1:]:
+    part = part.strip()
+    if not part:
+      continue
+    if "=" in part:
+      key, val = part.split("=", 1)
+      key = key.strip().lower()
+      val = val.strip()
+      if key:
+        options[key] = val
+    else:
+      logger.warning(f"Ignoring malformed model option '{part}' (expected key=value).")
+  return base_model, options
+
+
 class BaseProvider(ABC):
   @property
   @abstractmethod
@@ -109,6 +134,77 @@ class BaseProvider(ABC):
   def get_extra_body(self, model: str) -> Optional[Dict[str, Any]]:
     """Returns provider-specific extra_body kwargs for completion requests."""
     return None
+
+  def _apply_reasoning_option(
+    self,
+    level: str,
+    extra_kwargs: Dict[str, Any],
+    extra_body: Dict[str, Any]
+  ) -> None:
+    """Applies a validated reasoning level ('low', 'medium', 'high', 'off') for this backend."""
+    if level == "off":
+      extra_kwargs["reasoning_effort"] = "none"
+    else:
+      extra_kwargs["reasoning_effort"] = level
+
+  def _apply_common_options(
+    self,
+    options: Dict[str, str],
+    extra_kwargs: Dict[str, Any],
+    extra_body: Dict[str, Any]
+  ) -> None:
+    """Parses and applies standard model options (reasoning, temp/temperature, max_tokens)."""
+    for key, val in options.items():
+      if key == "reasoning":
+        level = val.lower()
+        if level in REASONING_LEVELS:
+          self._apply_reasoning_option(level, extra_kwargs, extra_body)
+        else:
+          logger.warning(
+            f"Invalid reasoning level '{val}' for model; expected one of {', '.join(REASONING_LEVELS)}."
+          )
+      elif key in ("temp", "temperature"):
+        try:
+          extra_kwargs["temperature"] = float(val)
+        except ValueError:
+          logger.warning(f"Invalid temperature value '{val}'; expected a float.")
+      elif key == "max_tokens":
+        try:
+          extra_kwargs["max_tokens"] = int(val)
+        except ValueError:
+          logger.warning(f"Invalid max_tokens value '{val}'; expected an integer.")
+      else:
+        logger.warning(f"Unknown model option '{key}' for provider '{self.name}'.")
+
+  def resolve_model_spec(
+    self,
+    model_spec: str
+  ) -> Tuple[str, Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Resolves a model spec string into (actual_model, extra_kwargs, extra_body)."""
+    base_model, options = parse_model_spec(model_spec)
+    actual_model = base_model
+    extra_kwargs: Dict[str, Any] = {}
+    extra_body: Dict[str, Any] = {}
+
+    prov_extra = self.get_extra_body(base_model)
+    if prov_extra:
+      extra_body.update(prov_extra)
+
+    if base_model and ":" in base_model:
+      parts = base_model.rsplit(":", 1)
+      candidate_base = parts[0]
+      suffix = parts[1]
+      if suffix not in ("free", "nitro", "floor"):
+        actual_model = candidate_base
+        extra_body["provider"] = {
+          "order": [suffix],
+          "allow_fallbacks": False
+        }
+
+    if options:
+      self._apply_common_options(options, extra_kwargs, extra_body)
+
+    return actual_model, extra_kwargs, extra_body if extra_body else None
 
 
 class OllamaProvider(BaseProvider):
@@ -304,6 +400,20 @@ class OpenRouterProvider(BaseProvider):
   def get_extra_body(self, model: str) -> Optional[Dict[str, Any]]:
     """Requests reasoning/thinking tokens from OpenRouter so thinking models stream their thought process."""
     return {"include_reasoning": True}
+
+  def _apply_reasoning_option(
+    self,
+    level: str,
+    extra_kwargs: Dict[str, Any],
+    extra_body: Dict[str, Any]
+  ) -> None:
+    """Maps reasoning level to OpenRouter's native extra_body['reasoning'] payload."""
+    if level == "off":
+      extra_body.pop("include_reasoning", None)
+      extra_body["reasoning"] = {"enabled": False}
+    else:
+      extra_body["include_reasoning"] = True
+      extra_body["reasoning"] = {"effort": level}
 
 
 class GenericProvider(BaseProvider):

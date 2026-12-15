@@ -283,30 +283,21 @@ class LLMMixin:
         return True
     return False
 
+  def _resolve_model_spec(
+    self,
+    model_name: str
+  ) -> Tuple[str, Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Resolves model spec string into (actual_model, extra_kwargs, extra_body)."""
+    if hasattr(self, "provider_instance") and hasattr(self.provider_instance, "resolve_model_spec"):
+      return self.provider_instance.resolve_model_spec(model_name)
+    from chatty.providers import get_provider
+    provider_name = getattr(self, "provider", "ollama")
+    return get_provider(provider_name).resolve_model_spec(model_name)
+
   def _resolve_model_and_provider(self, model_name: str) -> Tuple[str, Optional[Dict[str, Any]]]:
     """Resolves model name and provider preferences (if colon syntax is present)."""
-    actual_model = model_name
-    extra_body: Dict[str, Any] = {}
-
-    if hasattr(self, "provider_instance") and hasattr(self.provider_instance, "get_extra_body"):
-      prov_extra = self.provider_instance.get_extra_body(model_name)
-      if prov_extra:
-        extra_body.update(prov_extra)
-    elif getattr(self, "provider", None) == "openrouter":
-      extra_body["include_reasoning"] = True
-
-    if model_name and ":" in model_name:
-      parts = model_name.rsplit(":", 1)
-      base_model = parts[0]
-      suffix = parts[1]
-      if suffix not in ("free", "nitro", "floor"):
-        actual_model = base_model
-        extra_body["provider"] = {
-          "order": [suffix],
-          "allow_fallbacks": False
-        }
-
-    return actual_model, extra_body if extra_body else None
+    actual_model, _, extra_body = self._resolve_model_spec(model_name)
+    return actual_model, extra_body
 
   def get_oracle_model(self) -> Optional[str]:
     """Returns the configured oracle model, or None if not configured."""
@@ -350,7 +341,7 @@ class LLMMixin:
     """Streams completion from an LLM model with Rich live panels, reasoning capture,
     usage tracking, and tool extraction. Returns (content, tool_calls, reasoning).
     """
-    actual_model, extra_body = self._resolve_model_and_provider(model_id)
+    actual_model, extra_kwargs, extra_body = self._resolve_model_spec(model_id)
     self._throttle_request()
 
     req_timeout = timeout or getattr(self.config, "api_timeout", 90.0)
@@ -360,6 +351,8 @@ class LLMMixin:
       "stream": True,
       "timeout": req_timeout,
     }
+    if extra_kwargs:
+      kwargs.update(extra_kwargs)
     if tools:
       kwargs["tools"] = tools
     if extra_body:
@@ -651,7 +644,7 @@ class LLMMixin:
       panels = [{"title": "🔮 Oracle", "content": "Connecting to Oracle LLM...", "border_style": "purple"}]
       try:
         with optional_live(LiveScreenLayout(panels, None), console=console, enabled=not self.headless, refresh_per_second=12, transient=True) as live:
-          actual_model, extra_body = self._resolve_model_and_provider(oracle_model)
+          actual_model, extra_kwargs, extra_body = self._resolve_model_spec(oracle_model)
           self._throttle_request()
           oracle_timeout = getattr(self.config, "oracle_timeout", 180.0)
           kwargs = {
@@ -660,6 +653,8 @@ class LLMMixin:
             "stream": True,
             "timeout": oracle_timeout
           }
+          if extra_kwargs:
+            kwargs.update(extra_kwargs)
           if extra_body:
             kwargs["extra_body"] = extra_body
           stream = self._create_completion(**kwargs)
@@ -1096,7 +1091,7 @@ class LLMMixin:
             self._log_llm_request(active_messages, self.get_tools())
 
             # Resolve model and provider
-            actual_model, extra_body = self._resolve_model_and_provider(self.model)
+            actual_model, extra_kwargs, extra_body = self._resolve_model_spec(self.model)
 
             self._throttle_request()
             kwargs = {
@@ -1105,6 +1100,8 @@ class LLMMixin:
               "tools": self.get_tools(),
               "stream": True
             }
+            if extra_kwargs:
+              kwargs.update(extra_kwargs)
             if extra_body:
               kwargs["extra_body"] = extra_body
 
@@ -1656,6 +1653,7 @@ _create_completion = LLMMixin._create_completion
 _throttle_request = LLMMixin._throttle_request
 _format_api_error = LLMMixin._format_api_error
 _is_retryable_exception = LLMMixin._is_retryable_exception
+_resolve_model_spec = LLMMixin._resolve_model_spec
 _resolve_model_and_provider = LLMMixin._resolve_model_and_provider
 get_oracle_model = LLMMixin.get_oracle_model
 consult_oracle = LLMMixin.consult_oracle
