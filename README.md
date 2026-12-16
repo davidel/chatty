@@ -529,6 +529,20 @@ When the Docker backend is active, Chatty manages the entire lifecycle of an iso
   > ```bash
   > chatty --docker-host tcp://127.0.0.1:2375
   > ```
+* **Custom Docker Network**: Specify a custom Docker network for the companion container via `--docker-network <network>` (useful for enabling IPv6 or sharing the host network):
+  - **IPv6-enabled bridge network (recommended for IPv6 hosts without editing `/etc/docker/daemon.json`)**: On Docker 27+, create a persistent IPv6 bridge network once (survives reboots; no `root` needed beyond Docker access):
+    ```bash
+    docker network create --ipv6 --subnet fd00:dead:beef::/64 chatty-ipv6
+    ```
+    Then start Chatty with:
+    ```bash
+    chatty --docker-network chatty-ipv6
+    ```
+    Existing persistent workspace containers are automatically attached to the specified network on startup without losing container state.
+  - **Host networking** (shares the host network namespace directly, trading network isolation for zero-setup host IPv4/IPv6):
+    ```bash
+    chatty --docker-network host
+    ```
 * **Host Path Translation (`HOST_PATH_MAP`)**: When Chatty runs inside an outer container or sandbox namespace (such as Bubblewrap) and connects to a Docker daemon running on the host, volume mount sources must be specified using the host's physical paths rather than sandbox-internal paths. Set the `HOST_PATH_MAP` (or `CHATTY_HOST_PATH_MAP`) environment variable to translate prefixes:
   ```bash
   export HOST_PATH_MAP="/sandbox/path=/host/path:/other/sandbox=/other/host"
