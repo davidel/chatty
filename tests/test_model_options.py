@@ -25,7 +25,7 @@ class TestModelOptionsParsing(unittest.TestCase):
 
   def test_parse_model_spec_multiple_options(self):
     model, opts = parse_model_spec(
-      "qwen2.5-coder:7b@reasoning=high@temp=0.2@max_tokens=4096"
+      "qwen2.5-coder:7b@reasoning=high:temp=0.2:max_tokens=4096"
     )
     self.assertEqual(model, "qwen2.5-coder:7b")
     self.assertEqual(opts, {
@@ -35,11 +35,19 @@ class TestModelOptionsParsing(unittest.TestCase):
     })
 
   def test_parse_model_spec_whitespace_and_case(self):
-    model, opts = parse_model_spec("gpt-5 @ Reasoning=MEDIUM @ Temperature = 0.7 ")
+    model, opts = parse_model_spec("gpt-5 @ Reasoning=MEDIUM : Temperature = 0.7 ")
     self.assertEqual(model, "gpt-5")
     self.assertEqual(opts, {
       "reasoning": "MEDIUM",
       "temperature": "0.7",
+    })
+
+  def test_parse_model_spec_provider_suffix_and_colon_options(self):
+    model, opts = parse_model_spec("z-ai/glm-5.3-flash:floor@reasoning=low:temp=3.0")
+    self.assertEqual(model, "z-ai/glm-5.3-flash:floor")
+    self.assertEqual(opts, {
+      "reasoning": "low",
+      "temp": "3.0",
     })
 
 
@@ -71,7 +79,7 @@ class TestProviderOptionResolution(unittest.TestCase):
   def test_openrouter_combined_provider_and_options(self):
     prov = OpenRouterProvider()
     model, kwargs, extra_body = prov.resolve_model_spec(
-      "xiaomi/mimo-v2.5:nitro:together@reasoning=high@temp=0.3@max_tokens=2048"
+      "xiaomi/mimo-v2.5:nitro:together@reasoning=high:temp=0.3:max_tokens=2048"
     )
     self.assertEqual(model, "xiaomi/mimo-v2.5:nitro")
     self.assertEqual(kwargs, {
@@ -92,7 +100,7 @@ class TestProviderOptionResolution(unittest.TestCase):
     self.assertIsInstance(prov, GenericProvider)
 
     model, kwargs, extra_body = prov.resolve_model_spec(
-      "o3-mini@reasoning=medium@temperature=0.5@max_tokens=1024"
+      "o3-mini@reasoning=medium:temperature=0.5:max_tokens=1024"
     )
     self.assertEqual(model, "o3-mini")
     self.assertEqual(kwargs, {
@@ -108,7 +116,7 @@ class TestProviderOptionResolution(unittest.TestCase):
   def test_ollama_provider_options(self):
     prov = OllamaProvider()
     model, kwargs, extra_body = prov.resolve_model_spec(
-      "qwen3:8b@reasoning=low@temp=0.1@max_tokens=512"
+      "qwen3:8b@reasoning=low:temp=0.1:max_tokens=512"
     )
     self.assertEqual(model, "qwen3")
     self.assertEqual(kwargs, {
@@ -126,7 +134,7 @@ class TestProviderOptionResolution(unittest.TestCase):
   def test_invalid_option_values_ignored(self):
     prov = GenericProvider("openai")
     model, kwargs, extra_body = prov.resolve_model_spec(
-      "gpt-5@reasoning=extreme@temp=abc@max_tokens=xyz@unknown=1"
+      "gpt-5@reasoning=extreme:temp=abc:max_tokens=xyz:unknown=1"
     )
     self.assertEqual(model, "gpt-5")
     self.assertEqual(kwargs, {})
@@ -141,7 +149,7 @@ class TestSessionModelSpecIntegration(unittest.TestCase):
       with tempfile.TemporaryDirectory() as sandbox:
         session = ChatbotSession(
           provider="openai",
-          model="o3-mini@reasoning=high@temp=0.2@max_tokens=2000",
+          model="o3-mini@reasoning=high:temp=0.2:max_tokens=2000",
           sandbox=sandbox,
           headless=True,
         )
@@ -149,7 +157,7 @@ class TestSessionModelSpecIntegration(unittest.TestCase):
         session.client.chat.completions.create.return_value = iter([])
 
         session.call_model_stream(
-          "o3-mini@reasoning=high@temp=0.2@max_tokens=2000",
+          "o3-mini@reasoning=high:temp=0.2:max_tokens=2000",
           [{"role": "user", "content": "hi"}],
         )
 

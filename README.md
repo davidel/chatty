@@ -70,7 +70,7 @@ python3 -m chatty [options]
 | Parameter | Short | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--provider` | `-p` | string | `ollama` | Backend provider to use (e.g., `ollama`, `openrouter`, `anthropic`, `chatty`, etc.). If omitted and `--url` is set, resolves automatically to the domain of the URL. |
-| `--model` | `-m` | string | *Auto-resolved* | Model identifier(s) to load. Can be specified multiple times or as comma-separated values. Supports `@key=value` option suffixes (e.g., `model@reasoning=high@temp=0.2@max_tokens=4096`). The first becomes the active model. If omitted, reuses the saved model from `.chatty/config.json` (or migrated from `models.json`) if available. Otherwise, Ollama auto-detects first local model (falls back to `qwen2.5-coder:7b`) and OpenRouter dynamically defaults to the most popular free model (falls back to `google/gemini-2.5-flash:free`). Custom: required (no fallback). |
+| `--model` | `-m` | string | *Auto-resolved* | Model identifier(s) to load. Can be specified multiple times or as comma-separated values. Supports `@key=value:key2=value2` option suffixes (e.g., `model@reasoning=high:temp=0.2:max_tokens=4096`). The first becomes the active model. If omitted, reuses the saved model from `.chatty/config.json` (or migrated from `models.json`) if available. Otherwise, Ollama auto-detects first local model (falls back to `qwen2.5-coder:7b`) and OpenRouter dynamically defaults to the most popular free model (falls back to `google/gemini-2.5-flash:free`). Custom: required (no fallback). |
 | `--oracle-model` | *None* | string | *None* | Model identifier to use as the oracle. If omitted, reuses the saved oracle model from `.chatty/config.json` if available. |
 | `--context-size` | `-c` | integer | `8192` | Target context window length constraint in tokens. |
 | `--sandbox` | `-s` | string | `./sandbox` | Path to the sandboxed folder. All writes and runs are jailed inside this directory. If neither Docker, Bubblewrap, nor Landlock is available and `--sandbox` is specified, Chatty aborts to prevent un-sandboxed execution unless `--backend none` is passed. |
@@ -208,14 +208,14 @@ During a session, you can input direct queries to the model, or use **Slash Comm
 | `/task` / `/tasks` | `[list\|show <task_id> [N]\|kill <task_id>]` | Manage background tasks (list active tasks, view stdout/stderr, or terminate). |
 | `/exit` / `/quit` | None | Cleanly terminates background processes and exits Chatty. |
 
-### Model Options (`@key=value` Syntax)
+### Model Options (`@key=value:key2=value2` Syntax)
 
-Any model string (in `--model`, `--oracle-model`, `--discovery-model`, `--roundtable-models`, `/model`, etc.) can append per-model options using `@` as a shell-safe separator:
+Any model string (in `--model`, `--oracle-model`, `--discovery-model`, `--roundtable-models`, `/model`, etc.) can append per-model options using `@` to separate the provider/model name from `:`-separated `key=value` options:
 
 ```bash
-chatty --provider openrouter --model "anthropic/claude-sonnet-4@reasoning=high@temp=0.2@max_tokens=4096"
+chatty --provider openrouter --model "anthropic/claude-sonnet-4@reasoning=high:temp=0.2:max_tokens=4096"
 chatty --provider openai --model o3-mini@reasoning=medium
-chatty --provider ollama --model qwen3:8b@reasoning=off@temp=0.1
+chatty --provider ollama --model qwen3:8b@reasoning=off:temp=0.1
 ```
 
 Supported options:

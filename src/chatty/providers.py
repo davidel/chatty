@@ -75,13 +75,13 @@ REASONING_LEVELS = ("low", "medium", "high", "off")
 
 
 def parse_model_spec(model_spec: str) -> Tuple[str, Dict[str, str]]:
-  """Splits a model specification string on '@' into (base_model, options_dict)."""
+  """Splits a model spec on the first '@' into (base_model, options_dict), with ':'-separated options."""
   if not model_spec or "@" not in model_spec:
     return model_spec, {}
-  parts = model_spec.split("@")
-  base_model = parts[0].strip()
+  base_part, opt_part = model_spec.split("@", 1)
+  base_model = base_part.strip()
   options: Dict[str, str] = {}
-  for part in parts[1:]:
+  for part in opt_part.split(":"):
     part = part.strip()
     if not part:
       continue
