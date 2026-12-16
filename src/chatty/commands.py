@@ -1684,7 +1684,8 @@ def cmd_docker(session: Any, arg: str) -> bool:
       f"[bold cyan]Persistent:[/bold cyan] {pers_str}\n"
       f"[bold cyan]Workspace:[/bold cyan] {backend.container_workspace} ({backend.host_sandbox})\n"
       f"[bold cyan]Docker Host:[/bold cyan] {backend.docker_host or 'default (local socket)'}\n"
-      f"{proxy_info}"
+      + (f"[bold cyan]Docker Network:[/bold cyan] {backend.docker_network}\n" if getattr(backend, "docker_network", None) else "")
+      + f"{proxy_info}"
       f"[dim]Usage: /docker <command> (or /container <command>)[/dim]\n"
       f"[dim]Example: /docker pytest[/dim]\n"
       f"[dim]Example: /docker sudo apt update[/dim]\n"

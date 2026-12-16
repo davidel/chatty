@@ -366,6 +366,46 @@ class TestDockerBackendUnit(unittest.TestCase):
   @patch("chatty.backends.is_docker_available", return_value=True)
   @patch("shutil.which", return_value="/usr/bin/docker")
   @patch("subprocess.run")
+  def test_docker_network_passed_to_run(self, mock_run, mock_which, mock_avail):
+    mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+
+    backend = DockerBackend(
+      session_id="net_test",
+      host_sandbox="/tmp/sandbox",
+      docker_network="chatty-ipv6"
+    )
+    backend.initialize()
+
+    run_calls = [
+      call for call in mock_run.call_args_list
+      if call[0] and len(call[0][0]) > 2 and call[0][0][1] == "run"
+    ]
+    self.assertTrue(len(run_calls) > 0)
+    run_cmd = run_calls[0][0][0]
+    net_idx = run_cmd.index("--network")
+    self.assertEqual(run_cmd[net_idx + 1], "chatty-ipv6")
+
+  @patch("shutil.which", return_value="/usr/bin/docker")
+  @patch("subprocess.run")
+  def test_ensure_network_attached_connects_missing_network(self, mock_run, mock_which):
+    mock_run.side_effect = [
+      MagicMock(returncode=0, stdout='{"bridge": {}}', stderr=""),
+      MagicMock(returncode=0, stdout="", stderr="")
+    ]
+    backend = DockerBackend(
+      session_id="net_attach_test",
+      host_sandbox="/tmp/sandbox",
+      docker_network="chatty-ipv6"
+    )
+    backend._ensure_network_attached()
+
+    self.assertEqual(mock_run.call_count, 2)
+    connect_cmd = mock_run.call_args_list[1][0][0]
+    self.assertEqual(connect_cmd, ["docker", "network", "connect", "chatty-ipv6", backend.container_name])
+
+  @patch("chatty.backends.is_docker_available", return_value=True)
+  @patch("shutil.which", return_value="/usr/bin/docker")
+  @patch("subprocess.run")
   def test_docker_backend_skips_root_mount(self, mock_run, mock_which, mock_avail):
     mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
@@ -860,12 +900,14 @@ class TestSessionBackendWiring(unittest.TestCase):
       model="test-model",
       sandbox=self.temp_dir,
       docker_host="tcp://127.0.0.1:2375",
+      docker_network="chatty-ipv6",
       headless=True
     )
     with patch("chatty.session.ChatbotSession.init_client"):
       session = ChatbotSession(config=cfg)
       self.assertEqual(session.backend.get_name(), "docker")
       self.assertEqual(session.backend.docker_host, "tcp://127.0.0.1:2375")
+      self.assertEqual(session.backend.docker_network, "chatty-ipv6")
       session.cleanup_background_commands()
 
   @patch("chatty.backends.is_docker_available", return_value=True)

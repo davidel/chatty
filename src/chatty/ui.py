@@ -338,6 +338,9 @@ def show_status(session: Any):
     table.add_row("Docker Image", getattr(backend, "image", "Unknown"))
     if getattr(backend, "docker_host", None):
       table.add_row("Docker Host", backend.docker_host)
+    docker_network = getattr(backend, "docker_network", None)
+    if isinstance(docker_network, str) and docker_network:
+      table.add_row("Docker Network", docker_network)
   elif backend_name == "bwrap":
     try:
       sbox_info = backend.get_status()

@@ -115,6 +115,7 @@ python3 -m chatty [options]
 | `--docker-reset` | *None* | flag | `False` | Reset (recreate) the Docker companion container for the current workspace. |
 | `--docker-ephemeral` | *None* | flag | `False` | Run the companion container as ephemeral (destroy on session exit). |
 | `--docker-host` | *None* | string | *None* | Custom Docker host endpoint (e.g. `tcp://127.0.0.1:2375` or `unix:///run/user/1000/docker.sock`). Overrides `DOCKER_HOST`. |
+| `--docker-network` | *None* | string | *None* | Custom Docker network for the companion container (e.g. `chatty-ipv6` or `host`). |
 | `--docker-auth-proxy / --no-docker-auth-proxy` | *None* | flag | `True` | Enable or disable host credential proxy for the companion container (safely injects credentials like `HF_TOKEN`, AWS SigV4, GCS, Cloudflare R2, etc. without exposing secrets to the LLM). |
 | `--docker-auth-proxy-rw-urls / --rw-urls` | *None* | string | *None* | Semicolon-separated list of cloud storage URLs/buckets permitted for write/delete operations (e.g. `'s3://scratch;r2://artifacts/*;gs://staging'`). Defaults to `CHATTY_RW_URLS` environment variable. When omitted, all storage routes are strictly read-only. |
 | `--bwrap-overlay / --no-bwrap-overlay` | *None* | flag | `True` | Enable or disable OverlayFS on `/usr` for the Bubblewrap sandbox. When disabled, `/usr` is mounted strictly read-only. |

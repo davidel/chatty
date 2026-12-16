@@ -161,6 +161,10 @@ def main():
     help="Custom Docker host endpoint (e.g. 'tcp://127.0.0.1:2375' or 'unix:///run/user/1000/docker.sock'). Overrides DOCKER_HOST."
   )
   parser.add_argument(
+    "--docker-network",
+    help="Custom Docker network for the companion container (e.g. 'chatty-ipv6' or 'host')."
+  )
+  parser.add_argument(
     "--docker-reset",
     action="store_true",
     default=False,
@@ -401,6 +405,7 @@ def main():
     dockerfile=args.dockerfile,
     docker_build=args.docker_build,
     docker_host=args.docker_host,
+    docker_network=args.docker_network,
     docker_reset=args.docker_reset,
     docker_persistent=not args.docker_ephemeral,
     docker_auth_proxy=args.docker_auth_proxy,

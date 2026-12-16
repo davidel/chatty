@@ -172,6 +172,7 @@ class SessionConfig:
   dockerfile: Optional[str] = None
   docker_build: bool = False
   docker_host: Optional[str] = None
+  docker_network: Optional[str] = None
   docker_reset: bool = False
   docker_persistent: bool = True
   docker_auth_proxy: bool = True
@@ -371,6 +372,7 @@ class ChatbotSession(LLMMixin):
     dockerfile: Optional[str] = None,
     docker_build: bool = False,
     docker_host: Optional[str] = None,
+    docker_network: Optional[str] = None,
     docker_reset: bool = False,
     docker_persistent: bool = True,
     docker_auth_proxy: bool = True,
@@ -440,6 +442,7 @@ class ChatbotSession(LLMMixin):
         dockerfile=dockerfile,
         docker_build=docker_build,
         docker_host=docker_host,
+        docker_network=docker_network,
         docker_reset=docker_reset,
         docker_persistent=docker_persistent,
         docker_auth_proxy=docker_auth_proxy,
@@ -694,6 +697,7 @@ class ChatbotSession(LLMMixin):
         dockerfile=self.config.dockerfile,
         build_image=self.config.docker_build,
         docker_host=self.config.docker_host,
+        docker_network=self.config.docker_network,
         allowed_ro_paths=ro_paths,
         allowed_rw_paths=rw_paths,
         status_callback=_docker_status,

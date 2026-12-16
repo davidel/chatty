@@ -289,6 +289,7 @@ class DockerBackend(ExecutionBackend):
     docker_bin: str = "docker",
     container_workspace: str = "/workspace",
     docker_host: Optional[str] = None,
+    docker_network: Optional[str] = None,
     status_callback: Optional[Callable[[str], None]] = None,
     container_name: Optional[str] = None,
     persistent: bool = True,
@@ -308,6 +309,7 @@ class DockerBackend(ExecutionBackend):
     self.docker_bin = docker_bin
     self.container_workspace = container_workspace
     self.docker_host = docker_host or os.environ.get("DOCKER_HOST")
+    self.docker_network = docker_network
     self.status_callback = status_callback
     self.persistent = persistent
     self.reset_on_start = reset_container
@@ -729,6 +731,9 @@ class DockerBackend(ExecutionBackend):
         "--label", f"chatty.workspace={self.host_sandbox}"
       ])
 
+    if self.docker_network:
+      cmd.extend(["--network", self.docker_network])
+
     cmd.extend([
       "--init",
       "--add-host", "host.docker.internal:host-gateway",
@@ -832,8 +837,9 @@ class DockerBackend(ExecutionBackend):
           )
           gw_ip = gw_res2.stdout.strip()
         if not gw_ip:
+          net_name = self.docker_network if (self.docker_network and self.docker_network != "host") else "bridge"
           gw_res3 = subprocess.run(
-            [self.docker_bin, "network", "inspect", "bridge", "-f", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"],
+            [self.docker_bin, "network", "inspect", net_name, "-f", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"],
             capture_output=True,
             text=True,
             env=self._get_docker_env()
@@ -862,7 +868,34 @@ class DockerBackend(ExecutionBackend):
         capture_output=True,
         env=self._get_docker_env()
       )
+    self._ensure_network_attached()
     self._save_container_metadata()
+
+  def _ensure_network_attached(self) -> None:
+    if not self.docker_network or self.docker_network == "host":
+      return
+    try:
+      res = subprocess.run(
+        [self.docker_bin, "inspect", "-f", "{{json .NetworkSettings.Networks}}", self.container_name],
+        capture_output=True,
+        text=True,
+        env=self._get_docker_env()
+      )
+      if res.returncode == 0 and res.stdout.strip():
+        networks = json.loads(res.stdout.strip())
+        if isinstance(networks, dict) and self.docker_network not in networks:
+          conn_res = subprocess.run(
+            [self.docker_bin, "network", "connect", self.docker_network, self.container_name],
+            capture_output=True,
+            text=True,
+            env=self._get_docker_env()
+          )
+          if conn_res.returncode == 0:
+            logger.info(f"Connected container '{self.container_name}' to Docker network '{self.docker_network}'.")
+          else:
+            logger.warning(f"Failed to connect container '{self.container_name}' to network '{self.docker_network}': {conn_res.stderr}")
+    except Exception as e:
+      logger.debug(f"Error ensuring Docker network '{self.docker_network}' is attached: {e}")
 
   def _prune_stale_containers(self) -> None:
     try:
