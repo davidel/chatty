@@ -8,7 +8,7 @@ import contextvars
 active_session_var = contextvars.ContextVar("active_session", default=None)
 
 
-def get_safe_path(sandbox_dir: str, target_path: str, write: bool = False) -> str:
+def get_safe_path(sandbox_dir: str, target_path: str, write: bool = False, prompt: bool = True) -> str:
   """
   Resolves the absolute path of target_path and ensures it lies strictly inside sandbox_dir.
   Raises PermissionError if a directory traversal attempt is made.
@@ -28,7 +28,7 @@ def get_safe_path(sandbox_dir: str, target_path: str, write: bool = False) -> st
     if session:
       if session.has_path_permission(resolved_path, write=write):
         return resolved_path
-      if session.prompt_for_path_permission(resolved_path, write=write):
+      if prompt and session.prompt_for_path_permission(resolved_path, write=write):
         return resolved_path
 
     mode_err = "Write/Modify" if write else "Read"

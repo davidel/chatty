@@ -1524,7 +1524,7 @@ def _collect_format_targets(
           for d in list(dirs):
             dir_path = os.path.join(root, d)
             try:
-              safe_dir = get_safe_path(sandbox_dir, dir_path)
+              safe_dir = get_safe_path(sandbox_dir, dir_path, prompt=False)
               rel_dir = os.path.relpath(safe_dir, sandbox_dir)
               if is_path_ignored(rel_dir, ignore_patterns, is_dir=True):
                 dirs.remove(d)
@@ -1533,7 +1533,7 @@ def _collect_format_targets(
           for file in files:
             full_path = os.path.join(root, file)
             try:
-              safe_file_path = get_safe_path(sandbox_dir, full_path)
+              safe_file_path = get_safe_path(sandbox_dir, full_path, prompt=False)
               rel_path = os.path.relpath(safe_file_path, sandbox_dir)
               if is_path_ignored(rel_path, ignore_patterns):
                 continue

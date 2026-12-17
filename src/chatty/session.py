@@ -1937,7 +1937,7 @@ class ChatbotSession(LLMMixin):
         else:
           logger.info(f"User denied access to: {abs_path}")
           return False
-    except (KeyboardInterrupt, EOFError):
+    except EOFError:
       return False
 
   def is_safe_backend(self) -> bool:
