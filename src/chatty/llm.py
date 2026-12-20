@@ -503,7 +503,7 @@ class LLMMixin:
             f"Output: ~{cached_output_tokens:,} tok | "
             f"Tools: {cached_tool_calls}[/dim]"
           )
-          current_status_bar = _build_stream_status_bar(
+          current_status_bar = _build_status_bar(
             cached_thinking_tokens,
             cached_output_tokens,
             cached_tool_calls

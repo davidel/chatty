@@ -510,6 +510,7 @@ class TestRoundTableCommandsAndTool(unittest.TestCase):
       content, tool_calls, reasoning = self.session.call_model_stream(
         model_id="expert-1",
         messages=[{"role": "user", "content": "hello"}],
+        fail_fast=True,
         tool_calls_count=2
       )
       self.assertEqual(content, "Here is the output.")
